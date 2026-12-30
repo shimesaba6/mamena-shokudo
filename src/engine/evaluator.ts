@@ -32,6 +32,11 @@ export function createEmptyMetrics(): GameMetrics {
     totalGuestsArrived: 0,
     mealsServed: 0,
     checkoutsCompleted: 0,
+    playerCheckoutsCompleted: 0,
+    registerPerfectCount: 0,
+    registerMistakes: 0,
+    totalSalesYen: 0,
+    wasThreePlayerRegisterMode: false,
   };
 }
 
@@ -174,7 +179,18 @@ export function evaluateShift(
   }
 
   const avgCategoryScore = avg(categories.map((c) => c.score));
-  const totalScore = Math.round(volumeScore * 0.52 + avgCategoryScore * 0.48);
+  // 3-player manual register bonus (rewards team accuracy & checkout handling above Chef auto-checkout)
+  let registerBonus = 0;
+  if (metrics.playerCheckoutsCompleted > 0) {
+    const regAttempts = metrics.playerCheckoutsCompleted + metrics.registerMistakes;
+    const regAccuracy = regAttempts > 0 ? metrics.playerCheckoutsCompleted / regAttempts : 1;
+    registerBonus = Math.min(8, Math.round(metrics.playerCheckoutsCompleted * 1.6 * regAccuracy));
+  }
+  const totalScore = clamp(
+    Math.round(volumeScore * 0.52 + avgCategoryScore * 0.48) + registerBonus,
+    0,
+    100
+  );
 
   let rank: 'S' | 'A' | 'B' | 'C';
   let headline: string;
@@ -257,12 +273,34 @@ function pickPlayerTitle(ctx: {
     metrics,
   } = ctx;
 
-  // 1. Top S-Rank overall titles
+  // 1. Top S-Rank overall titles (with special 3-player register recognition!)
+  if (
+    metrics.wasThreePlayerRegisterMode &&
+    metrics.playerCheckoutsCompleted >= 3 &&
+    metrics.registerMistakes === 0
+  ) {
+    return {
+      titleName: '島民の顔なじみマスター',
+      titleReason: `地元住民と観光客を完璧に見分けて、全${metrics.playerCheckoutsCompleted}組（¥${metrics.totalSalesYen.toLocaleString()}）のお会計をミスなし達成！`,
+      chefComment: '島の顔なじみも旅の人もバッチリ見分けたにゃ！最高のレジさばきだったにゃ✨',
+    };
+  }
   if (rank === 'S' && distractionTotal === 0 && metrics.cleanupCyclesCompleted >= 2) {
     return {
       titleName: '伝説の看板ねこ',
       titleReason: 'お茶出しから配膳・片付けまで、島ねこ全員を笑顔にした完璧な営業！',
       chefComment: '大崎下島いちばんの名コンビだにゃ！本当にありがとうにゃ〜✨',
+    };
+  }
+  if (
+    metrics.wasThreePlayerRegisterMode &&
+    metrics.playerCheckoutsCompleted >= 4 &&
+    metrics.registerMistakes <= 1
+  ) {
+    return {
+      titleName: 'まめな食堂の看板レジねこ',
+      titleReason: `3人の連携と気持ちいいレジ会計で、売上¥${metrics.totalSalesYen.toLocaleString()}をバッチリ記録！`,
+      chefComment: 'わしが調理に集中できたのはレジのみんなのおかげだにゃ〜💰',
     };
   }
   if (rank === 'S') {
@@ -271,6 +309,24 @@ function pickPlayerTitle(ctx: {
       titleReason: '素早い段取りと温かい接客で、ランチタイムを見事に切り盛り！',
       chefComment: 'あんたがホールにいると安心だにゃ！最高の営業だったにゃ♪',
     };
+  }
+  if (metrics.wasThreePlayerRegisterMode && metrics.playerCheckoutsCompleted >= 2) {
+    const regAttempts = metrics.playerCheckoutsCompleted + metrics.registerMistakes;
+    const regAcc = regAttempts > 0 ? metrics.playerCheckoutsCompleted / regAttempts : 1;
+    if (regAcc >= 0.75) {
+      return {
+        titleName: 'ほがらか会計スタッフ',
+        titleReason: `島の言葉を聞き分けながら${metrics.playerCheckoutsCompleted}組のお会計を温かくこなしました！`,
+        chefComment: 'レジの笑顔が最高だったにゃ！お客さんも嬉しそうに帰っていったにゃよ♪',
+      };
+    }
+    if (metrics.registerMistakes >= 2) {
+      return {
+        titleName: 'うっかり愛されレジ係',
+        titleReason: '地元割でちょっとお茶目なやり取りもありつつ、みんな笑顔でお会計できました！',
+        chefComment: '地元のお客さんと笑い合えてほのぼのだったにゃ〜、次は一発正解ねらうにゃ♪',
+      };
+    }
   }
 
   // 2. Standout specialty process titles (when a specific skill shone brightly!)

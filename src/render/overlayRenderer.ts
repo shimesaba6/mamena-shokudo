@@ -131,6 +131,14 @@ export class OverlayRenderer {
         border = '#3c96bd';
         badgeBg = '#246c8c';
         break;
+      case 'register':
+        // Warm golden coin badge + lively bounce for 3-player checkout!
+        fill = '#ffe88a';
+        border = '#d98218';
+        badgeBg = '#8c4c09';
+        offsetY = -Math.abs(Math.sin(timeNow * 6.0)) * 6;
+        scale = 1.06 + Math.sin(timeNow * 6.0) * 0.05;
+        break;
     }
 
     const x = m.screenX;
@@ -214,6 +222,7 @@ export class OverlayRenderer {
       speech: { bg: '#fffcf4', fg: '#543922', border: '#b8946e' },
       chef: { bg: '#fff6e3', fg: '#7a3f15', border: '#d98a3b' },
       dressing: { bg: '#f4fce8', fg: '#3c6e22', border: '#7ebf4b' },
+      register: { bg: '#fff6d6', fg: '#7a4508', border: '#e39a24' },
       p1: { bg: '#ef5350', fg: '#ffffff', border: '#ffffff' },
       p2: { bg: '#3b82f6', fg: '#ffffff', border: '#ffffff' },
       p3: { bg: '#eab308', fg: '#3b2406', border: '#ffffff' },
@@ -221,7 +230,11 @@ export class OverlayRenderer {
 
     const st = palette[b.tone];
     const bob =
-      b.tone === 'ready' || b.tone === 'orderA' || b.tone === 'orderB' || b.tone === 'tea'
+      b.tone === 'ready' ||
+      b.tone === 'orderA' ||
+      b.tone === 'orderB' ||
+      b.tone === 'tea' ||
+      b.tone === 'register'
         ? Math.sin(timeNow * 5 + b.screenX * 0.02) * 3
         : 0;
     const x = Math.max(64, Math.min(this.width - 64, b.screenX));
@@ -231,7 +244,8 @@ export class OverlayRenderer {
     ctx.font = '800 12.5px "M PLUS Rounded 1c", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const w = Math.min(200, ctx.measureText(b.text).width + 18);
+    const maxBubbleW = b.tone === 'register' ? 270 : 210;
+    const w = Math.min(maxBubbleW, ctx.measureText(b.text).width + 18);
     const h = 25;
 
     ctx.fillStyle = 'rgba(32, 18, 9, 0.22)';

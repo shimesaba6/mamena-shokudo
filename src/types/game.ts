@@ -151,6 +151,8 @@ export type CustomerState =
   | 'eating'
   | 'walking_to_register'
   | 'waiting_register'
+  | 'register_sleeping'
+  | 'register_browsing'
   | 'paying'
   | 'leaving';
 
@@ -163,7 +165,7 @@ export interface CustomerEntity {
   y: number;
   facing: number; // 1 right, -1 left
   state: CustomerState;
-  resumeState: 'waiting_tea' | 'waiting_order' | 'waiting_food';
+  resumeState: 'waiting_tea' | 'waiting_order' | 'waiting_food' | 'waiting_register';
   menuChoice: MenuChoice | null;
   path: GridPoint[];
   stateTimer: number;
@@ -171,6 +173,10 @@ export interface CustomerEntity {
   animTime: number;
   bubbleText: string | null;
   bubbleTimer: number;
+  // 3-player manual register checkout profile (Host-authoritative)
+  isLocalResident: boolean;
+  registerLineId: number;
+  registerArrivedAt: number;
   // Metrics timestamps
   seatedAt: number;
   teaServedAt: number;
@@ -179,6 +185,19 @@ export interface CustomerEntity {
   foodServedAt: number;
   registerQueueSlot: number;
   hadDistractionThisWait: boolean;
+}
+
+export interface ActiveRegisterSession {
+  operatorSlot: PlayerSlot;
+  customerUid: number;
+  catId: string;
+  catName: string;
+  isLocalResident: boolean;
+  hintIcon: string;
+  dialogueLine: string;
+  correctionMessage: string | null;
+  wrongAttempts: number;
+  queueCount: number;
 }
 
 export type TraySideState = 'none' | 'salad_undressed' | 'salad_dressed' | 'kobachi_done';
@@ -304,6 +323,11 @@ export interface GameMetrics {
   totalGuestsArrived: number;
   mealsServed: number;
   checkoutsCompleted: number;
+  playerCheckoutsCompleted: number;
+  registerPerfectCount: number;
+  registerMistakes: number;
+  totalSalesYen: number;
+  wasThreePlayerRegisterMode: boolean;
 }
 
 export interface CategoryScore {

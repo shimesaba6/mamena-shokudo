@@ -1,5 +1,6 @@
 import type { SoundEffectKey } from '../audio/soundEngine';
 import type {
+  ActiveRegisterSession,
   BusyAction,
   ChefOrder,
   ChefState,
@@ -51,6 +52,8 @@ export interface NetCustomerState {
   animTime: number;
   bubbleText: string | null;
   isWalking: boolean;
+  isLocalResident: boolean;
+  registerLineId: number;
 }
 
 export interface NetChefState {
@@ -73,6 +76,9 @@ export interface NetWorldSnapshot {
   finished: boolean;
   mealsServed: number;
   checkoutsCompleted: number;
+  totalSalesYen: number;
+  playerRegisterMode: boolean;
+  registerSession: ActiveRegisterSession | null;
   players: NetPlayerState[];
   chef: NetChefState;
   customers: NetCustomerState[];
@@ -99,4 +105,8 @@ export type HostToGuestMsg =
 export type GuestToHostMsg =
   | { type: 'guest_input'; ix: number; iy: number }
   | { type: 'guest_action' }
-  | { type: 'guest_click'; wx: number; wz: number };
+  | { type: 'guest_click'; wx: number; wz: number }
+  | { type: 'guest_register_pay'; amount: 500 | 800 }
+  | { type: 'guest_register_close' }
+  | { type: 'guest_ping' }
+  | { type: 'guest_bye' };

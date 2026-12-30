@@ -22,7 +22,8 @@ export type EdgeMarkerKind =
   | 'dirty'
   | 'chef_memo'
   | 'wash'
-  | 'cupboard';
+  | 'cupboard'
+  | 'register';
 
 export interface EdgeMarker {
   id: string;
@@ -53,6 +54,7 @@ export interface InWorldBubble {
     | 'speech'
     | 'chef'
     | 'dressing'
+    | 'register'
     | 'p1'
     | 'p2'
     | 'p3';
@@ -593,9 +595,16 @@ export class ThreeGameRenderer {
       entry.stand.root.position.set(entry.smoothX, 0, entry.smoothZ);
 
       const isWalking =
-        c.state === 'entering' || c.state === 'walking_to_register' || c.state === 'leaving';
+        c.state === 'entering' ||
+        c.state === 'walking_to_register' ||
+        c.state === 'leaving' ||
+        (c.state === 'waiting_register' && c.path.length > 0);
       const isSeated =
-        !isWalking && c.state !== 'waiting_register' && c.state !== 'paying';
+        !isWalking &&
+        c.state !== 'waiting_register' &&
+        c.state !== 'register_sleeping' &&
+        c.state !== 'register_browsing' &&
+        c.state !== 'paying';
       const seatLift = isSeated ? 0.2 : 0;
 
       let hop = 0;
@@ -606,7 +615,7 @@ export class ThreeGameRenderer {
       if (isWalking) {
         hop = Math.abs(Math.sin(c.animTime)) * 0.16;
         tilt = Math.sin(c.animTime) * 0.09;
-      } else if (c.state === 'sleeping') {
+      } else if (c.state === 'sleeping' || c.state === 'register_sleeping') {
         const breathe = Math.sin(timeNow * 2.1 + c.uid) * 0.06;
         tilt = c.facing >= 0 ? -1.18 : 1.18;
         sx = (c.facing < 0 ? -1 : 1) * (1 + breathe);
@@ -615,7 +624,7 @@ export class ThreeGameRenderer {
         if (shouldEmitZzz && Math.random() < 0.75) {
           this.particles.emitSleepZzz(entry.smoothX, 1.15, entry.smoothZ);
         }
-      } else if (c.state === 'playing') {
+      } else if (c.state === 'playing' || c.state === 'register_browsing') {
         hop = Math.abs(Math.sin(timeNow * 7.2 + c.uid)) * 0.24;
         tilt = Math.sin(timeNow * 7.2 + c.uid) * 0.17;
         if (shouldEmitPlay && Math.random() < 0.7) {
@@ -932,6 +941,16 @@ export class ThreeGameRenderer {
     }
 
     // 1. Customers
+    const waitingRegisterCusts = snap.playerRegisterMode
+      ? snap.customers.filter(
+          (cu) =>
+            cu.state === 'waiting_register' ||
+            cu.state === 'register_sleeping' ||
+            cu.state === 'register_browsing'
+        )
+      : [];
+    let addedRegisterEdge = false;
+
     for (const c of snap.customers) {
       const badge = TABLES.find((t) => t.id === c.tableId)?.badge ?? `${c.tableId}`;
       const ce = this.customerStands.get(c.uid);
@@ -996,8 +1015,48 @@ export class ThreeGameRenderer {
           text: c.bubbleText ?? '😋 もぐもぐ♪',
           tone: 'eat',
         });
+      } else if (
+        snap.playerRegisterMode &&
+        (c.state === 'waiting_register' ||
+          c.state === 'register_sleeping' ||
+          c.state === 'register_browsing')
+      ) {
+        const regCount = waitingRegisterCusts.length;
+        const regBadge =
+          regCount > 1
+            ? `レジ×${regCount}`
+            : c.state === 'register_sleeping'
+              ? 'レジ💤'
+              : 'レジ待ち';
+        const showEdge = !addedRegisterEdge;
+        if (showEdge) addedRegisterEdge = true;
+
+        const bubbleText =
+          c.state === 'register_sleeping'
+            ? '💰💤 レジ前でぐうぐう…'
+            : c.state === 'register_browsing'
+              ? `💰 ${c.bubbleText ?? '島ジャムおいしそうにゃ♪'}`
+              : `💰 ${c.bubbleText ?? 'お会計お願いにゃ♪'}`;
+        const bubbleTone: InWorldBubble['tone'] =
+          c.state === 'register_sleeping'
+            ? 'sleep'
+            : c.state === 'register_browsing'
+              ? 'play'
+              : 'register';
+
+        addTarget(
+          `reg-cust-${c.uid}`,
+          wx,
+          1.78,
+          wz,
+          showEdge ? { kind: 'register', icon: '💰', badge: regBadge, priority: 10 } : null,
+          { text: bubbleText, tone: bubbleTone }
+        );
       } else if (c.bubbleText) {
-        addTarget(`cust-${c.uid}`, wx, 1.75, wz, null, { text: c.bubbleText, tone: 'speech' });
+        addTarget(`cust-${c.uid}`, wx, 1.75, wz, null, {
+          text: c.bubbleText,
+          tone: c.state === 'paying' && snap.playerRegisterMode ? 'register' : 'speech',
+        });
       }
     }
 

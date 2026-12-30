@@ -195,8 +195,12 @@ async function bootstrap(): Promise<void> {
     },
     onLobbyUpdated: (info) => {
       selectedDifficulty = info.difficulty;
-      ui.renderWaitingLobby(info);
-      currentScreen = 'lobby';
+      const inActiveSession =
+        currentScreen === 'play' || currentScreen === 'menu' || currentScreen === 'result';
+      ui.renderWaitingLobby(info, !inActiveSession);
+      if (!inActiveSession) {
+        currentScreen = 'lobby';
+      }
     },
     onStartMenu: (menu, difficulty, playerCount) => {
       currentMenu = menu;
@@ -218,6 +222,7 @@ async function bootstrap(): Promise<void> {
       guestAnalogX = 0;
       guestAnalogY = 0;
       ui.clearOrderTickets();
+      ui.updateRegisterPanel(null, net.mySlot);
       ui.updateMenuBoard(menu, difficulty);
       renderer3D.resetForNewShift();
       currentScreen = 'play';
@@ -240,12 +245,14 @@ async function bootstrap(): Promise<void> {
     onGameResult: (result) => {
       sound.stopBgm();
       touchControls.resetJoystick();
+      ui.updateRegisterPanel(null, net.mySlot);
       currentScreen = 'result';
       ui.showResult(result, 'guest', true);
     },
     onReturnLobby: () => {
       sound.stopBgm();
       touchControls.resetJoystick();
+      ui.updateRegisterPanel(null, net.mySlot);
       currentScreen = 'lobby';
       ui.showScreen('lobby');
     },
@@ -258,6 +265,12 @@ async function bootstrap(): Promise<void> {
     onGuestClick: (slot, wx, wz) => {
       engine.handlePlayerMapClick(slot, wx, wz);
     },
+    onGuestRegisterPay: (slot, amount) => {
+      engine.submitRegisterPrice(slot, amount);
+    },
+    onGuestRegisterClose: (slot) => {
+      engine.closeRegisterSession(slot);
+    },
     onGuestDisconnected: (slot) => {
       if (currentScreen === 'play' && !engine.finished) {
         engine.removeGuestPlayer(slot);
@@ -268,6 +281,7 @@ async function bootstrap(): Promise<void> {
     onHostDisconnected: () => {
       sound.stopBgm();
       touchControls.resetJoystick();
+      ui.updateRegisterPanel(null, net.mySlot);
       net.leaveRoom();
       ui.showToast('ホストとの接続が切れました。タイトルへ戻ります');
       currentScreen = 'title';
@@ -340,6 +354,7 @@ async function bootstrap(): Promise<void> {
     (result) => {
       sound.stopBgm();
       touchControls.resetJoystick();
+      ui.updateRegisterPanel(null, 1);
       if (net.role === 'host') {
         net.broadcastGameResult(result);
       }
@@ -510,6 +525,7 @@ async function bootstrap(): Promise<void> {
 
     userPaused = false;
     ui.clearOrderTickets();
+    ui.updateRegisterPanel(null, 1);
     ui.updateMenuBoard(currentMenu, selectedDifficulty);
     const activeSlots = net.getActiveSlots();
     engine.startNewShift(selectedDifficulty, currentMenu, activeSlots);
@@ -527,9 +543,11 @@ async function bootstrap(): Promise<void> {
     ui.setPauseVisible(false);
     requestAnimationFrame(syncStageSize);
     ui.showToast(
-      activeSlots.length > 1
-        ? `☀️ みんなで営業スタート！（${activeSlots.length}人協力・あなたは1P）`
-        : '☀️ のれんを出しました！まめな食堂ランチ営業スタート♪'
+      activeSlots.length >= 3
+        ? '☀️ 3人特別営業スタート！レジ会計（地元500円／通常800円）もみんなで担当にゃ💰'
+        : activeSlots.length > 1
+          ? `☀️ みんなで営業スタート！（${activeSlots.length}人協力・あなたは1P）`
+          : '☀️ のれんを出しました！まめな食堂ランチ営業スタート♪'
     );
   };
 
@@ -562,6 +580,7 @@ async function bootstrap(): Promise<void> {
     sound.stopBgm();
     userPaused = false;
     touchControls.resetJoystick();
+    ui.updateRegisterPanel(null, net.mySlot);
     net.leaveRoom();
     engine.setPaused(true);
     currentScreen = 'title';
@@ -616,9 +635,77 @@ async function bootstrap(): Promise<void> {
     engine.finishShiftNow();
   });
 
+  // ---- 3-Player Register Checkout Panel Controls (Host & Guest synced!) ----
+  const isLocalRegisterOpen = (): boolean => {
+    if (currentScreen !== 'play') return false;
+    if (net.role === 'guest') {
+      return Boolean(
+        latestGuestNetState?.registerSession &&
+          latestGuestNetState.registerSession.operatorSlot === net.mySlot
+      );
+    }
+    return Boolean(
+      engine.activeRegisterSession && engine.activeRegisterSession.operatorSlot === 1
+    );
+  };
+
+  const submitLocalRegisterPay = (amount: 500 | 800) => {
+    sound.unlock();
+    if (net.role === 'guest') {
+      net.sendGuestRegisterPay(amount);
+    } else {
+      engine.submitRegisterPrice(1, amount);
+    }
+  };
+
+  const closeLocalRegister = () => {
+    if (net.role === 'guest') {
+      net.sendGuestRegisterClose();
+    } else {
+      engine.closeRegisterSession(1);
+    }
+  };
+
+  const regPanelEl = document.getElementById('register-panel');
+  regPanelEl?.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+  });
+  document.getElementById('btn-reg-800')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    submitLocalRegisterPay(800);
+  });
+  document.getElementById('btn-reg-500')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    submitLocalRegisterPay(500);
+  });
+  document.getElementById('btn-reg-close')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeLocalRegister();
+  });
+
   // Keyboard controls (Solo, Host, AND Guest!)
   window.addEventListener('keydown', (e) => {
     if (currentScreen !== 'play') return;
+
+    // Register panel keyboard shortcuts when local player has register open
+    if (isLocalRegisterOpen()) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        closeLocalRegister();
+        return;
+      }
+      if ((e.code === 'Digit1' || e.code === 'Numpad1') && !e.repeat) {
+        e.preventDefault();
+        submitLocalRegisterPay(800);
+        return;
+      }
+      if ((e.code === 'Digit2' || e.code === 'Numpad2') && !e.repeat) {
+        e.preventDefault();
+        submitLocalRegisterPay(500);
+        return;
+      }
+    }
+
     if (e.code === 'Escape' || e.code === 'KeyP') {
       e.preventDefault();
       togglePause();
@@ -782,6 +869,9 @@ async function bootstrap(): Promise<void> {
       animTime: nc.animTime,
       bubbleText: nc.bubbleText,
       bubbleTimer: nc.bubbleText ? 1 : 0,
+      isLocalResident: nc.isLocalResident,
+      registerLineId: nc.registerLineId,
+      registerArrivedAt: 0,
       seatedAt: 0,
       teaServedAt: 0,
       orderReadyAt: 0,
@@ -794,6 +884,7 @@ async function bootstrap(): Promise<void> {
     const metrics = createEmptyMetrics();
     metrics.mealsServed = st.mealsServed;
     metrics.checkoutsCompleted = st.checkoutsCompleted;
+    metrics.totalSalesYen = st.totalSalesYen;
 
     return {
       elapsedSec: st.elapsedSec,
@@ -814,6 +905,8 @@ async function bootstrap(): Promise<void> {
       effects: st.effects,
       metrics,
       activeHint: localPlayer.activeHint,
+      playerRegisterMode: st.playerRegisterMode,
+      registerSession: st.registerSession,
     };
   };
 
@@ -854,6 +947,7 @@ async function bootstrap(): Promise<void> {
           if (hudAccum >= 0.08) {
             hudAccum = 0;
             ui.updateHud(guestSnap);
+            ui.updateRegisterPanel(guestSnap.registerSession, net.mySlot);
             touchControls.updateActionHint(guestSnap.activeHint, Boolean(guestSnap.player.busyAction));
           }
         }
@@ -877,6 +971,7 @@ async function bootstrap(): Promise<void> {
         if (hudAccum >= 0.08) {
           hudAccum = 0;
           ui.updateHud(snap);
+          ui.updateRegisterPanel(snap.registerSession, 1);
           touchControls.updateActionHint(snap.activeHint, Boolean(snap.player.busyAction));
         }
       }

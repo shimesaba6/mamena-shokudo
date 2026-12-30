@@ -7,6 +7,7 @@ import type { NetRole } from '../net/multiplayerManager';
 import { getIngredientById, PASSCODE_INGREDIENTS } from '../net/passcode';
 import type { LobbyMember } from '../net/protocol';
 import type {
+  ActiveRegisterSession,
   DailyMenu,
   DifficultyKey,
   EvaluationResult,
@@ -49,6 +50,7 @@ export class UIController {
   private screens: Record<ScreenId, HTMLElement>;
   private toastTimer: number | null = null;
   private ticketDomMap = new Map<number, TicketDom>();
+  private lastRegRenderKey = '';
 
   constructor() {
     this.screens = {
@@ -127,16 +129,21 @@ export class UIController {
     }
   }
 
-  public renderWaitingLobby(info: {
-    role: NetRole;
-    mySlot: PlayerSlot;
-    passcode: string[];
-    difficulty: DifficultyKey;
-    members: LobbyMember[];
-  }): void {
-    this.showScreen('lobby');
-    document.getElementById('lobby-step-passcode')?.classList.add('hidden');
-    document.getElementById('lobby-step-waiting')?.classList.remove('hidden');
+  public renderWaitingLobby(
+    info: {
+      role: NetRole;
+      mySlot: PlayerSlot;
+      passcode: string[];
+      difficulty: DifficultyKey;
+      members: LobbyMember[];
+    },
+    switchToLobbyScreen = true
+  ): void {
+    if (switchToLobbyScreen) {
+      this.showScreen('lobby');
+      document.getElementById('lobby-step-passcode')?.classList.add('hidden');
+      document.getElementById('lobby-step-waiting')?.classList.remove('hidden');
+    }
 
     const title = document.getElementById('lobby-title');
     if (title) {
@@ -159,6 +166,9 @@ export class UIController {
     const joinedCount = info.members.filter((m) => m.connected).length;
     const countPill = document.getElementById('waiting-count-pill');
     if (countPill) countPill.textContent = `参加中 ${joinedCount} / 3人`;
+
+    const regBanner = document.getElementById('waiting-register-rule-banner');
+    if (regBanner) regBanner.classList.toggle('hidden', joinedCount < 3);
 
     const grid = document.getElementById('waiting-members-grid');
     if (grid) {
@@ -209,6 +219,9 @@ export class UIController {
           ? `みんなで営業スタート！（${playerCount}人協力）`
           : 'のれんを出して営業スタート！';
     }
+
+    const regNote = document.getElementById('menu-register-rule-note');
+    if (regNote) regNote.classList.toggle('hidden', playerCount < 3);
   }
 
   public showScreen(id: ScreenId): void {
@@ -577,6 +590,91 @@ export class UIController {
     this.ticketDomMap.clear();
   }
 
+  /**
+   * 3人マルチプレイ限定・レジ会計パネルの差分更新（毎フレーム再描画しない！）
+   */
+  public updateRegisterPanel(
+    session: ActiveRegisterSession | null,
+    localSlot: PlayerSlot
+  ): void {
+    const panel = document.getElementById('register-panel');
+    const bottomHud = document.getElementById('hud-bottom-center');
+    if (!panel) return;
+
+    const isMine = Boolean(session && session.operatorSlot === localSlot);
+    if (!isMine || !session) {
+      if (this.lastRegRenderKey !== '') {
+        this.lastRegRenderKey = '';
+        panel.classList.add('hidden');
+        bottomHud?.classList.remove('hidden');
+      }
+      return;
+    }
+
+    const renderKey = `${session.customerUid}|${session.wrongAttempts}|${session.correctionMessage ?? ''}|${session.queueCount}`;
+    if (renderKey === this.lastRegRenderKey) return;
+    const prevUid = this.lastRegRenderKey.split('|')[0];
+    this.lastRegRenderKey = renderKey;
+
+    panel.classList.remove('hidden');
+    bottomHud?.classList.add('hidden');
+
+    const queueEl = document.getElementById('reg-queue-pill');
+    if (queueEl) {
+      if (session.queueCount > 1) {
+        queueEl.textContent = `待ち ${session.queueCount}組`;
+        queueEl.classList.remove('hidden');
+      } else {
+        queueEl.classList.add('hidden');
+      }
+    }
+
+    const nameEl = document.getElementById('reg-cat-name');
+    if (nameEl) nameEl.textContent = session.catName;
+    const iconEl = document.getElementById('reg-hint-icon');
+    if (iconEl) iconEl.textContent = session.hintIcon;
+    const lineEl = document.getElementById('reg-dialogue-text');
+    if (lineEl) lineEl.textContent = `「${session.dialogueLine}」`;
+
+    const corrEl = document.getElementById('reg-correction-box');
+    if (corrEl) {
+      if (session.correctionMessage) {
+        corrEl.textContent = `🐾 ${session.correctionMessage}`;
+        corrEl.classList.remove('hidden');
+      } else {
+        corrEl.textContent = '';
+        corrEl.classList.add('hidden');
+      }
+    }
+
+    // Draw customer cat portrait only when switching to a different customer
+    if (prevUid !== String(session.customerUid)) {
+      const catCanvas = document.getElementById('reg-cat-canvas') as HTMLCanvasElement | null;
+      const sprite = getCatSprite(session.catId);
+      if (catCanvas && sprite) {
+        const ctx = catCanvas.getContext('2d');
+        if (ctx) {
+          ctx.clearRect(0, 0, catCanvas.width, catCanvas.height);
+          const { bounds } = sprite;
+          const scale = Math.min(68 / bounds.w, 68 / bounds.h);
+          const dw = bounds.w * scale;
+          const dh = bounds.h * scale;
+          ctx.drawImage(
+            sprite.canvas,
+            bounds.x,
+            bounds.y,
+            bounds.w,
+            bounds.h,
+            (catCanvas.width - dw) / 2,
+            (catCanvas.height - dh) / 2,
+            dw,
+            dh
+          );
+        }
+      }
+    }
+  }
+
   public showResult(result: EvaluationResult, role: NetRole = 'solo', isCoop = false): void {
     this.showScreen('result');
 
@@ -637,6 +735,14 @@ export class UIController {
     setText('res-served', `${result.metrics.mealsServed}食`);
     setText('res-checkout', `${result.metrics.checkoutsCompleted}組`);
     setText('res-score', `${result.totalScore}点`);
+    const salesChip = document.getElementById('res-sales-chip');
+    if (salesChip) {
+      const hasSales = result.metrics.totalSalesYen > 0;
+      salesChip.classList.toggle('hidden', !hasSales);
+      if (hasSales) {
+        setText('res-sales', `¥${result.metrics.totalSalesYen.toLocaleString()}`);
+      }
+    }
 
     const eff = document.getElementById('result-effects');
     if (eff) {

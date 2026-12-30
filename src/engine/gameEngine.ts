@@ -5,6 +5,13 @@ import {
   SHIFT_DURATION_SECONDS,
 } from '../data/difficulty';
 import {
+  getRegisterDialogueById,
+  LOCAL_PRICE_YEN,
+  REGISTER_BROWSE_LINES,
+  rollCustomerRegisterProfile,
+  TOURIST_PRICE_YEN,
+} from '../data/registerLines';
+import {
   buildMapData,
   CHEF_HOME,
   CHEF_REGISTER_POS,
@@ -23,6 +30,7 @@ import {
 import type { SoundEffectKey, SoundEngine } from '../audio/soundEngine';
 import type { NetWorldSnapshot } from '../net/protocol';
 import type {
+  ActiveRegisterSession,
   ChefEntity,
   ChefOrder,
   CustomerEntity,
@@ -65,6 +73,8 @@ export interface GameSnapshot {
   effects: FloatingEffect[];
   metrics: GameMetrics;
   activeHint: InteractHint | null;
+  playerRegisterMode: boolean;
+  registerSession: ActiveRegisterSession | null;
 }
 
 export class GameEngine {
@@ -87,6 +97,7 @@ export class GameEngine {
   public chefOrders: ChefOrder[] = [];
   public effects: FloatingEffect[] = [];
   public metrics: GameMetrics = createEmptyMetrics();
+  public activeRegisterSession: ActiveRegisterSession | null = null;
 
   private keysHeld = new Set<string>();
   private analogX = 0;
@@ -208,15 +219,22 @@ export class GameEngine {
       activeCustomerUid: null,
       actionTimer: 0,
       animTime: 0,
-      bubbleText: pCount > 1 ? `みんなで頑張るにゃ！(${pCount}人)` : '今日もまめに頑張るにゃ！',
-      bubbleTimer: 3.5,
+      bubbleText:
+        pCount >= 3
+          ? '3人営業にゃ！レジ会計もよろしく頼むにゃ💰'
+          : pCount > 1
+            ? `みんなで頑張るにゃ！(${pCount}人)`
+            : '今日もまめに頑張るにゃ！',
+      bubbleTimer: 4.0,
     };
 
     this.customers = [];
     this.trays = [];
     this.chefOrders = [];
     this.effects = [];
+    this.activeRegisterSession = null;
     this.metrics = createEmptyMetrics();
+    this.metrics.wasThreePlayerRegisterMode = pCount >= 3;
     this.tables = TABLES.map((t) => ({
       tableId: t.id,
       occupantUid: null,
@@ -228,14 +246,25 @@ export class GameEngine {
     }));
   }
 
+  public isPlayerRegisterActive(): boolean {
+    return this.players.filter((p) => p.active).length >= 3;
+  }
+
   public getPlayerBySlot(slot: PlayerSlot): PlayerEntity | undefined {
     return this.players.find((p) => p.slot === slot && p.active);
   }
 
-  /** Mid-game guest disconnect: safely release carried ready tray so team can keep playing! */
+  /** Mid-game guest disconnect: safely release carried ready tray & fail-safe register handover! */
   public removeGuestPlayer(slot: PlayerSlot): void {
     const p = this.players.find((pl) => pl.slot === slot);
     if (!p || !p.active) return;
+
+    const wasManualRegister = this.isPlayerRegisterActive();
+
+    // If disconnecting player was operating the register, release it immediately!
+    if (this.activeRegisterSession?.operatorSlot === slot) {
+      this.closeRegisterSession(slot);
+    }
 
     // If disconnecting guest was holding a ready meal tray, return it to a free prep counter slot!
     if (p.carry.kind === 'tray_ready') {
@@ -276,7 +305,24 @@ export class GameEngine {
     p.carry = { kind: 'empty' };
     p.busyAction = null;
     p.active = false;
-    this.emitToast(`👋 ${slot}P が退出しました（残りのメンバーで営業を続けます！）`);
+
+    // Fail-safe: if team drops below 3 players, automatically hand register back over to Chef!
+    if (wasManualRegister && !this.isPlayerRegisterActive()) {
+      if (this.activeRegisterSession) {
+        this.closeRegisterSession(this.activeRegisterSession.operatorSlot);
+      }
+      for (const c of this.customers) {
+        if (c.state === 'register_sleeping' || c.state === 'register_browsing' || c.state === 'paying') {
+          c.state = 'waiting_register';
+          c.idleTimer = 0;
+          c.bubbleText = 'お会計お願いにゃ♪';
+          c.bubbleTimer = 2.5;
+        }
+      }
+      this.emitToast(`👋 ${slot}P が退出しました（料理長がレジ会計を引き継ぎます！）`);
+    } else {
+      this.emitToast(`👋 ${slot}P が退出しました（残りのメンバーで営業を続けます！）`);
+    }
   }
 
   public setKeyState(code: string, down: boolean): void {
@@ -349,10 +395,12 @@ export class GameEngine {
       effects: this.effects,
       metrics: this.metrics,
       activeHint: viewer?.activeHint ?? null,
+      playerRegisterMode: this.isPlayerRegisterActive(),
+      registerSession: this.activeRegisterSession,
     };
   }
 
-  /** Lightweight ~20Hz host-to-guest snapshot builder */
+  /** Lightweight ~15Hz host-to-guest snapshot builder */
   public buildNetSnapshot(): NetWorldSnapshot {
     const remainingSec = Math.max(0, SHIFT_DURATION_SECONDS - this.elapsedSec);
     const sounds = this.pendingNetSounds.splice(0, this.pendingNetSounds.length);
@@ -369,6 +417,9 @@ export class GameEngine {
       finished: this.finished,
       mealsServed: this.metrics.mealsServed,
       checkoutsCompleted: this.metrics.checkoutsCompleted,
+      totalSalesYen: this.metrics.totalSalesYen,
+      playerRegisterMode: this.isPlayerRegisterActive(),
+      registerSession: this.activeRegisterSession,
       players: this.players
         .filter((p) => p.active)
         .map((p) => ({
@@ -406,6 +457,8 @@ export class GameEngine {
         animTime: Number(c.animTime.toFixed(2)),
         bubbleText: c.bubbleText,
         isWalking: c.path.length > 0,
+        isLocalResident: c.isLocalResident,
+        registerLineId: c.registerLineId,
       })),
       tables: this.tables,
       trays: this.trays,
@@ -436,6 +489,7 @@ export class GameEngine {
   /** Any player (1P / 2P / 3P) interact trigger */
   public triggerPlayerInteract(slot: PlayerSlot): void {
     if (this.paused || this.finished) return;
+    if (this.activeRegisterSession?.operatorSlot === slot) return;
     const p = this.getPlayerBySlot(slot);
     if (!p || p.busyAction) return;
 
@@ -504,12 +558,34 @@ export class GameEngine {
       }
     }
 
-    // 4. Clicking an interactive Station
+    // 4. Clicking an interactive Station (including Register in 3-player mode!)
+    const manualRegister = this.isPlayerRegisterActive();
+    if (this.activeRegisterSession?.operatorSlot === slot) {
+      this.closeRegisterSession(slot);
+    }
+
+    if (manualRegister) {
+      const regStation = STATIONS.find((s) => s.type === 'register');
+      if (regStation) {
+        const clickedRegCust = this.customers.some(
+          (c) =>
+            (c.state === 'waiting_register' ||
+              c.state === 'register_sleeping' ||
+              c.state === 'register_browsing') &&
+            Math.hypot(worldX - (c.x + 0.5), worldY - (c.y + 0.4)) <= 1.15
+        );
+        if (clickedRegCust) {
+          this.walkAndInteract(p, { kind: 'station', stationId: regStation.id }, regStation.interactTiles);
+          return;
+        }
+      }
+    }
+
     for (const st of STATIONS) {
       if (
         st.type !== 'stove' &&
         st.type !== 'oven' &&
-        st.type !== 'register' &&
+        (st.type !== 'register' || manualRegister) &&
         st.type !== 'bookshelf_decor' &&
         worldX >= st.x - 0.15 &&
         worldX <= st.x + st.w + 0.15 &&
@@ -571,6 +647,7 @@ export class GameEngine {
     }
     this.updateChef(dt);
     this.updateCustomers(dt);
+    this.updateRegisterSession();
     this.updateEffects(dt);
     for (const p of this.players) {
       if (p.active) {
@@ -622,6 +699,8 @@ export class GameEngine {
       tableDef.interactTiles
     );
 
+    const regProfile = rollCustomerRegisterProfile(cat.id);
+
     const cust: CustomerEntity = {
       uid: this.nextUid++,
       catId: cat.id,
@@ -639,6 +718,9 @@ export class GameEngine {
       animTime: Math.random() * 6,
       bubbleText: 'こんにちはにゃ♪',
       bubbleTimer: 2.2,
+      isLocalResident: regProfile.isLocal,
+      registerLineId: regProfile.id,
+      registerArrivedAt: 0,
       seatedAt: 0,
       teaServedAt: 0,
       orderReadyAt: 0,
@@ -941,7 +1023,175 @@ export class GameEngine {
         }
         break;
       }
+
+      case 'register': {
+        this.interactWithRegister(p);
+        break;
+      }
     }
+  }
+
+  private getRegisterWaitingCustomers(): CustomerEntity[] {
+    return this.customers
+      .filter(
+        (c) =>
+          c.state === 'waiting_register' ||
+          c.state === 'register_sleeping' ||
+          c.state === 'register_browsing'
+      )
+      .sort((a, b) => a.registerArrivedAt - b.registerArrivedAt);
+  }
+
+  private interactWithRegister(p: PlayerEntity): void {
+    if (!this.isPlayerRegisterActive()) {
+      this.spawnEffect(15.5, 20.0, '料理長が自動会計するよ〜', '#7b6b58');
+      return;
+    }
+
+    if (this.activeRegisterSession) {
+      if (this.activeRegisterSession.operatorSlot === p.slot) return;
+      this.emitSound('errorSoft');
+      this.spawnEffect(
+        15.5,
+        20.0,
+        `${this.activeRegisterSession.operatorSlot}P がレジ対応中にゃ💰`,
+        '#c97b2b'
+      );
+      return;
+    }
+
+    const waiting = this.getRegisterWaitingCustomers();
+    const nextCust = waiting[0];
+    if (!nextCust) {
+      this.spawnEffect(15.5, 20.0, 'レジ待ちのお客さんはいないよ〜', '#7b6b58');
+      return;
+    }
+
+    // If the front cat was sleeping or browsing the jam shelf, wake them cheerfully and open checkout immediately!
+    if (nextCust.state === 'register_sleeping' || nextCust.state === 'register_browsing') {
+      this.metrics.wakeCount++;
+      this.emitSound('catWake');
+      this.spawnEffect(nextCust.x + 0.5, nextCust.y - 0.35, 'はっ！お会計おねがいします！', '#d4822a');
+    } else {
+      this.emitSound('orderPop');
+    }
+
+    const entry = getRegisterDialogueById(nextCust.registerLineId);
+    const profile = getCatById(nextCust.catId);
+    nextCust.state = 'paying';
+    nextCust.idleTimer = 0;
+    nextCust.facing = 1;
+    nextCust.bubbleText = `${entry.hintIcon} ${entry.line}`;
+    nextCust.bubbleTimer = 999;
+
+    this.activeRegisterSession = {
+      operatorSlot: p.slot,
+      customerUid: nextCust.uid,
+      catId: nextCust.catId,
+      catName: profile.name,
+      isLocalResident: nextCust.isLocalResident,
+      hintIcon: entry.hintIcon,
+      dialogueLine: entry.line,
+      correctionMessage: null,
+      wrongAttempts: 0,
+      queueCount: waiting.length,
+    };
+  }
+
+  public submitRegisterPrice(slot: PlayerSlot, amount: 500 | 800): void {
+    const session = this.activeRegisterSession;
+    if (!session || session.operatorSlot !== slot) return;
+
+    const cust = this.customers.find((c) => c.uid === session.customerUid);
+    if (!cust || cust.state !== 'paying') {
+      this.activeRegisterSession = null;
+      return;
+    }
+
+    const expected = cust.isLocalResident ? LOCAL_PRICE_YEN : TOURIST_PRICE_YEN;
+    const entry = getRegisterDialogueById(cust.registerLineId);
+
+    if (amount === expected) {
+      this.metrics.checkoutsCompleted++;
+      this.metrics.playerCheckoutsCompleted++;
+      this.metrics.totalSalesYen += amount;
+      if (session.wrongAttempts === 0) {
+        this.metrics.registerPerfectCount++;
+      }
+
+      this.emitSound('registerBell');
+      this.emitSound('get');
+      this.spawnEffect(15.5, 20.1, `💰 ${amount}円 ありがとうにゃ！`, '#d9982b');
+
+      cust.state = 'leaving';
+      cust.registerQueueSlot = -1;
+      cust.bubbleText = 'ありがとうにゃ！また来るよ〜♪';
+      cust.bubbleTimer = 2.8;
+      cust.path = findPath(this.map.solid, cust, ENTRANCE_EXIT);
+      this.activeRegisterSession = null;
+
+      // Slide the next waiting customer smoothly up to the front register window slot!
+      const remainingWaiting = this.getRegisterWaitingCustomers();
+      const nextFront = remainingWaiting[0];
+      if (nextFront && nextFront.registerQueueSlot !== 0) {
+        const slot0Occupied = this.customers.some(
+          (other) => other.uid !== nextFront.uid && other.registerQueueSlot === 0
+        );
+        if (!slot0Occupied) {
+          nextFront.registerQueueSlot = 0;
+          nextFront.path = findPath(this.map.solid, nextFront, REGISTER_QUEUE_POSITIONS[0]);
+        }
+      }
+    } else {
+      // Non-angry gentle correction! Player can immediately press the right price button.
+      this.metrics.registerMistakes++;
+      session.wrongAttempts++;
+      session.correctionMessage = entry.wrongPriceLine;
+      cust.bubbleText = entry.wrongPriceLine;
+      cust.bubbleTimer = 999;
+      this.emitSound('errorSoft');
+      this.spawnEffect(15.5, 20.1, 'あれれ？金額ちがうかも🐾', '#c96b4b');
+    }
+  }
+
+  public closeRegisterSession(slot: PlayerSlot): void {
+    const session = this.activeRegisterSession;
+    if (!session || session.operatorSlot !== slot) return;
+
+    const cust = this.customers.find((c) => c.uid === session.customerUid);
+    if (cust && cust.state === 'paying') {
+      cust.state = 'waiting_register';
+      cust.idleTimer = 0;
+      const entry = getRegisterDialogueById(cust.registerLineId);
+      cust.bubbleText = `${entry.hintIcon} ${entry.line}`;
+      cust.bubbleTimer = 999;
+    }
+    this.activeRegisterSession = null;
+  }
+
+  private updateRegisterSession(): void {
+    const session = this.activeRegisterSession;
+    if (!session) return;
+
+    const op = this.getPlayerBySlot(session.operatorSlot);
+    const cust = this.customers.find((c) => c.uid === session.customerUid);
+    if (!op || !cust || cust.state !== 'paying' || !this.isPlayerRegisterActive()) {
+      this.closeRegisterSession(session.operatorSlot);
+      return;
+    }
+
+    // Auto-close cleanly if the operating player walks away from the register counter
+    const distToReg = Math.min(
+      ...[{ x: 14, y: 19 }, { x: 15, y: 19 }, { x: 16, y: 19 }, { x: 17, y: 19 }].map((pt) =>
+        Math.hypot(op.x - pt.x, op.y - pt.y)
+      )
+    );
+    if (distToReg > 2.3) {
+      this.closeRegisterSession(session.operatorSlot);
+      return;
+    }
+
+    session.queueCount = this.getRegisterWaitingCustomers().length + 1;
   }
 
   private decideFridgeSide(st: StationDef): SideType {
@@ -1407,14 +1657,18 @@ export class GameEngine {
 
     switch (chef.state) {
       case 'idle': {
-        const waitingReg = this.customers.find((c) => c.state === 'waiting_register');
-        if (waitingReg) {
-          chef.activeCustomerUid = waitingReg.uid;
-          chef.path = findPath(this.map.solid, chef, CHEF_REGISTER_POS);
-          chef.state = 'walking_to_register';
-          chef.bubbleText = 'お会計にゃ〜♪';
-          chef.bubbleTimer = 1.8;
-          break;
+        // 1P / 2P: Chef automatically handles register checkout.
+        // 3P Co-op: Chef focuses on cooking while players handle the register!
+        if (!this.isPlayerRegisterActive()) {
+          const waitingReg = this.customers.find((c) => c.state === 'waiting_register');
+          if (waitingReg) {
+            chef.activeCustomerUid = waitingReg.uid;
+            chef.path = findPath(this.map.solid, chef, CHEF_REGISTER_POS);
+            chef.state = 'walking_to_register';
+            chef.bubbleText = 'お会計にゃ〜♪';
+            chef.bubbleTimer = 1.8;
+            break;
+          }
         }
 
         const readyToPlate = this.chefOrders.find(
@@ -1453,6 +1707,12 @@ export class GameEngine {
       }
 
       case 'walking_to_register': {
+        if (this.isPlayerRegisterActive()) {
+          chef.activeCustomerUid = null;
+          chef.path = [];
+          chef.state = 'idle';
+          break;
+        }
         if (stepAlongPath()) {
           chef.facing = -1;
           const cust = this.customers.find((c) => c.uid === chef.activeCustomerUid);
@@ -1716,14 +1976,66 @@ export class GameEngine {
         case 'walking_to_register': {
           if (stepPath()) {
             c.state = 'waiting_register';
+            c.registerArrivedAt = this.elapsedSec;
+            c.idleTimer = 0;
             c.facing = 1;
-            c.bubbleText = 'お会計お願いにゃ♪';
-            c.bubbleTimer = 3.0;
+            if (this.isPlayerRegisterActive()) {
+              const entry = getRegisterDialogueById(c.registerLineId);
+              c.bubbleText = `${entry.hintIcon} ${entry.line}`;
+              c.bubbleTimer = 999;
+              this.emitSound('catMeow');
+            } else {
+              c.bubbleText = 'お会計お願いにゃ♪';
+              c.bubbleTimer = 3.0;
+            }
           }
           break;
         }
 
-        case 'waiting_register':
+        case 'waiting_register': {
+          if (c.path.length > 0) {
+            stepPath();
+          }
+          if (this.isPlayerRegisterActive()) {
+            c.idleTimer += dt;
+            if (c.idleTimer >= this.difficulty.idleToDistractedSec * 0.9) {
+              c.idleTimer = 0;
+              c.resumeState = 'waiting_register';
+              if (Math.random() < 0.5) {
+                c.state = 'register_sleeping';
+                c.bubbleText = 'Zzz…（レジ前でうとうと）';
+                c.bubbleTimer = 999;
+                this.metrics.sleepCount++;
+                this.emitSound('catSleep');
+              } else {
+                c.state = 'register_browsing';
+                c.stateTimer = 0;
+                c.bubbleText =
+                  REGISTER_BROWSE_LINES[Math.floor(Math.random() * REGISTER_BROWSE_LINES.length)];
+                c.bubbleTimer = 999;
+                this.metrics.playCount++;
+                this.emitSound('catPlay');
+              }
+            }
+          }
+          break;
+        }
+
+        case 'register_browsing': {
+          if (c.path.length > 0) {
+            stepPath();
+          }
+          c.stateTimer += dt;
+          if (c.stateTimer >= 6.0) {
+            c.stateTimer = 0;
+            c.bubbleText =
+              REGISTER_BROWSE_LINES[Math.floor(Math.random() * REGISTER_BROWSE_LINES.length)];
+            c.bubbleTimer = 999;
+          }
+          break;
+        }
+
+        case 'register_sleeping':
         case 'paying':
           break;
 
@@ -1766,6 +2078,7 @@ export class GameEngine {
   }
 
   public computeNearestInteractHint(p: PlayerEntity): InteractHint | null {
+    if (this.activeRegisterSession?.operatorSlot === p.slot) return null;
     const candidates: Array<{ dist: number; priority: number; hint: InteractHint }> = [];
 
     const chefDist = Math.hypot(p.x - this.chef.x, p.y - this.chef.y);
@@ -1850,11 +2163,12 @@ export class GameEngine {
       }
     }
 
+    const manualRegister = this.isPlayerRegisterActive();
     for (const st of STATIONS) {
       if (
         st.type === 'stove' ||
         st.type === 'oven' ||
-        st.type === 'register' ||
+        (st.type === 'register' && !manualRegister) ||
         st.type === 'bookshelf_decor'
       ) {
         continue;
@@ -1972,6 +2286,31 @@ export class GameEngine {
           shortIcon = '✨';
           shortLabel = '収納';
           priority = 9;
+        }
+      } else if (st.type === 'register' && manualRegister) {
+        if (this.activeRegisterSession?.operatorSlot === p.slot) {
+          // Register checkout panel is already open for this player
+          actionText = null;
+        } else if (this.activeRegisterSession) {
+          actionText = `${this.activeRegisterSession.operatorSlot}Pがレジ対応中💰`;
+          shortIcon = '💰';
+          shortLabel = '対応中';
+          priority = 2;
+        } else {
+          const waiting = this.getRegisterWaitingCustomers();
+          if (waiting.length > 0) {
+            const front = waiting[0];
+            const distracted =
+              front.state === 'register_sleeping' || front.state === 'register_browsing';
+            actionText = distracted
+              ? 'レジで声をかけてお会計💰'
+              : waiting.length > 1
+                ? `レジでお会計する💰（${waiting.length}組待ち）`
+                : 'レジでお会計する💰';
+            shortIcon = '💰';
+            shortLabel = 'レジ会計';
+            priority = 10;
+          }
         }
       }
 

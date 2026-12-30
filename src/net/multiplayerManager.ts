@@ -27,6 +27,8 @@ export interface MultiplayerCallbacks {
   onGuestInput: (slot: PlayerSlot, ix: number, iy: number) => void;
   onGuestAction: (slot: PlayerSlot) => void;
   onGuestClick: (slot: PlayerSlot, wx: number, wz: number) => void;
+  onGuestRegisterPay: (slot: PlayerSlot, amount: 500 | 800) => void;
+  onGuestRegisterClose: (slot: PlayerSlot) => void;
   onGuestDisconnected: (slot: PlayerSlot) => void;
   onHostDisconnected: () => void;
 }
@@ -40,12 +42,27 @@ export class MultiplayerManager {
   private peer: Peer | null = null;
   private hostConn: DataConnection | null = null; // Guest -> Host
   private guestConns = new Map<PlayerSlot, DataConnection>(); // Host -> Guests (slots 2 & 3)
+  private guestLastSeenAt = new Map<PlayerSlot, number>();
+  private heartbeatTimer: number | null = null;
   private joinTimer: number | null = null;
   private lastInputSentAt = 0;
   private lastSentIx = 0;
   private lastSentIy = 0;
 
-  constructor(private cb: MultiplayerCallbacks) {}
+  constructor(private cb: MultiplayerCallbacks) {
+    // Notify Host immediately when a Guest closes the tab or switches away permanently
+    const sendBye = () => {
+      if (this.role === 'guest' && this.hostConn?.open) {
+        try {
+          this.hostConn.send({ type: 'guest_bye' } satisfies GuestToHostMsg);
+        } catch {
+          // Ignore unload send errors
+        }
+      }
+    };
+    window.addEventListener('pagehide', sendBye);
+    window.addEventListener('beforeunload', sendBye);
+  }
 
   public isMultiplayer(): boolean {
     return this.role === 'host' || this.role === 'guest';
@@ -97,6 +114,7 @@ export class MultiplayerManager {
       if (this.peer !== peer) return;
       this.cb.onStatus('お部屋が開きました！同じあいことばを友達に伝えてね');
       this.notifyLobbyLocal();
+      this.startHostHeartbeatWatch();
     });
 
     peer.on('connection', (conn) => {
@@ -114,6 +132,7 @@ export class MultiplayerManager {
         }
 
         this.guestConns.set(assigned, conn);
+        this.guestLastSeenAt.set(assigned, Date.now());
         const members = this.getMembers();
         this.sendToConn(conn, {
           type: 'welcome',
@@ -125,7 +144,17 @@ export class MultiplayerManager {
         this.broadcastLobbyState();
         this.cb.onStatus(`${assigned}P がお部屋に参加したにゃ！`);
 
+        const handleLeave = () => {
+          if (this.guestConns.get(assigned!) === conn) {
+            this.guestConns.delete(assigned!);
+            this.guestLastSeenAt.delete(assigned!);
+            this.broadcastLobbyState();
+            this.cb.onGuestDisconnected(assigned!);
+          }
+        };
+
         conn.on('data', (raw) => {
+          this.guestLastSeenAt.set(assigned!, Date.now());
           const msg = raw as GuestToHostMsg;
           if (!msg || typeof msg !== 'object') return;
           if (msg.type === 'guest_input') {
@@ -134,16 +163,20 @@ export class MultiplayerManager {
             this.cb.onGuestAction(assigned!);
           } else if (msg.type === 'guest_click') {
             this.cb.onGuestClick(assigned!, msg.wx, msg.wz);
+          } else if (msg.type === 'guest_register_pay') {
+            this.cb.onGuestRegisterPay(assigned!, msg.amount);
+          } else if (msg.type === 'guest_register_close') {
+            this.cb.onGuestRegisterClose(assigned!);
+          } else if (msg.type === 'guest_bye') {
+            handleLeave();
+            try {
+              conn.close();
+            } catch {
+              // Ignore
+            }
           }
         });
 
-        const handleLeave = () => {
-          if (this.guestConns.get(assigned!) === conn) {
-            this.guestConns.delete(assigned!);
-            this.broadcastLobbyState();
-            this.cb.onGuestDisconnected(assigned!);
-          }
-        };
         conn.on('close', handleLeave);
         conn.on('error', handleLeave);
       });
@@ -197,6 +230,7 @@ export class MultiplayerManager {
           window.clearTimeout(this.joinTimer);
           this.joinTimer = null;
         }
+        this.startGuestHeartbeatPing();
         this.cb.onStatus('お部屋に接続しました！メンバー情報を同期中…');
       });
 
@@ -397,8 +431,21 @@ export class MultiplayerManager {
     this.sendToConn(this.hostConn, { type: 'guest_click', wx, wz });
   }
 
+  /** Guest -> Host: submit 500 or 800 yen register checkout button */
+  public sendGuestRegisterPay(amount: 500 | 800): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.sendToConn(this.hostConn, { type: 'guest_register_pay', amount });
+  }
+
+  /** Guest -> Host: close register checkout panel */
+  public sendGuestRegisterClose(): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.sendToConn(this.hostConn, { type: 'guest_register_close' });
+  }
+
   public leaveRoom(): void {
     this.clearJoinTimer();
+    this.stopHeartbeat();
     for (const c of this.guestConns.values()) {
       try {
         c.close();
@@ -407,7 +454,15 @@ export class MultiplayerManager {
       }
     }
     this.guestConns.clear();
+    this.guestLastSeenAt.clear();
     if (this.hostConn) {
+      if (this.role === 'guest' && this.hostConn.open) {
+        try {
+          this.hostConn.send({ type: 'guest_bye' } satisfies GuestToHostMsg);
+        } catch {
+          // Ignore
+        }
+      }
       try {
         this.hostConn.close();
       } catch {
@@ -429,6 +484,44 @@ export class MultiplayerManager {
     this.lastSentIx = 0;
     this.lastSentIy = 0;
     this.lastInputSentAt = 0;
+  }
+
+  private startGuestHeartbeatPing(): void {
+    this.stopHeartbeat();
+    this.heartbeatTimer = window.setInterval(() => {
+      if (this.role === 'guest' && this.hostConn?.open) {
+        this.sendToConn(this.hostConn, { type: 'guest_ping' });
+      }
+    }, 2500);
+  }
+
+  private startHostHeartbeatWatch(): void {
+    this.stopHeartbeat();
+    this.heartbeatTimer = window.setInterval(() => {
+      if (this.role !== 'host') return;
+      const now = Date.now();
+      for (const [slot, conn] of Array.from(this.guestConns.entries())) {
+        const last = this.guestLastSeenAt.get(slot) ?? now;
+        if (!conn.open || now - last > 9000) {
+          this.guestConns.delete(slot);
+          this.guestLastSeenAt.delete(slot);
+          try {
+            conn.close();
+          } catch {
+            // Ignore
+          }
+          this.broadcastLobbyState();
+          this.cb.onGuestDisconnected(slot);
+        }
+      }
+    }, 2500);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer !== null) {
+      window.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
   }
 
   private clearJoinTimer(): void {

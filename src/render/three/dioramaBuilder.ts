@@ -712,12 +712,20 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
         reg.position.set(st.x + 1.4, 0.94, st.y + 0.5);
         reg.castShadow = true;
         root.add(reg);
+        meshes.push(reg);
         const screen = new THREE.Mesh(
           new THREE.BoxGeometry(0.32, 0.14, 0.05),
           new THREE.MeshBasicMaterial({ color: '#9ee0ba' })
         );
         screen.position.set(st.x + 1.4, 1.14, st.y + 0.58);
         root.add(screen);
+        const tray = new THREE.Mesh(
+          new THREE.BoxGeometry(0.34, 0.04, 0.24),
+          new THREE.MeshStandardMaterial({ color: '#2b6cb0', roughness: 0.5 })
+        );
+        tray.position.set(st.x + 2.05, 0.78, st.y + 0.5);
+        root.add(tray);
+        meshes.push(tray);
         break;
       }
     }

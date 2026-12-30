@@ -524,14 +524,16 @@ export const STATIONS: StationDef[] = [
     id: 'register',
     type: 'register',
     label: '会計窓口（レジ）',
-    subLabel: '料理長が自動会計',
+    subLabel: 'レジ会計',
     x: 14,
     y: 20,
     w: 4,
     h: 1,
     interactTiles: [
+      { x: 14, y: 19 },
       { x: 15, y: 19 },
       { x: 16, y: 19 },
+      { x: 17, y: 19 },
     ],
   },
 ];

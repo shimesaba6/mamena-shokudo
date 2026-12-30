@@ -1788,32 +1788,35 @@ body.virtual-landscape-body {
 .result-kpi-strip {
   display: flex;
   align-items: center;
-  gap: clamp(6px, 1.2vw, 12px);
+  gap: clamp(5px, 0.8vw, 8px);
   flex-wrap: nowrap;
+  width: 100%;
+  min-width: 0;
 }
 
 .kpi-compact {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   background: #fffdf8;
   border: 2px solid #dec59c;
   border-radius: 12px;
-  padding: clamp(5px, 1.2vh, 9px) clamp(6px, 1.2vw, 12px);
+  padding: clamp(5px, 1.1vh, 8px) clamp(4px, 0.7vw, 8px);
   display: flex;
   align-items: baseline;
   justify-content: center;
-  gap: 5px;
+  gap: 3px;
   white-space: nowrap;
 }
 
 .kpi-compact span {
-  font-size: clamp(10.5px, 1.35vw, 12.5px);
+  font-size: clamp(10px, 1.15vw, 11.5px);
   font-weight: 700;
   color: var(--ink-sub);
 }
 
 .kpi-compact strong {
   font-family: 'Zen Maru Gothic', sans-serif;
-  font-size: clamp(14px, 2vw, 19px);
+  font-size: clamp(12.5px, 1.55vw, 16px);
   font-weight: 900;
   color: var(--wood-dark);
 }
@@ -2192,10 +2195,14 @@ body.virtual-landscape-body {
     padding: 5px 9px;
   }
   .kpi-compact {
-    padding: 4px 6px;
+    padding: 4px 4px;
+    gap: 3px;
+  }
+  .kpi-compact span {
+    font-size: 9.5px;
   }
   .kpi-compact strong {
-    font-size: 14px;
+    font-size: 13px;
   }
   .result-actions .btn-primary,
   .result-actions .btn-secondary {
@@ -2212,4 +2219,349 @@ body.virtual-landscape-body {
   .chalk-menu-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* ===== 3-Player Special Rule Banner (Lobby & Menu) ===== */
+.waiting-register-banner {
+  background: linear-gradient(135deg, #fff5d6, #ffe3a3);
+  border: 2px solid #df9b2e;
+  border-radius: 12px;
+  padding: 8px 14px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #703f08;
+  text-align: center;
+  box-shadow: 0 3px 10px rgba(173, 108, 22, 0.16);
+}
+
+.chalk-register-note {
+  background: rgba(255, 224, 138, 0.18);
+  border: 1.5px solid rgba(255, 214, 117, 0.55);
+  border-radius: 10px;
+  padding: 7px 12px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #fff3cc;
+  text-align: center;
+  line-height: 1.45;
+}
+
+.chalk-register-note strong {
+  color: #ffe078;
+}
+
+/* ===== 3-Player Manual Register Checkout Panel ===== */
+.register-panel {
+  position: absolute;
+  left: 50%;
+  bottom: calc(14px + var(--safe-bottom));
+  transform: translateX(-50%);
+  z-index: 16;
+  width: min(440px, calc(100% - 32px));
+  background: rgba(255, 250, 239, 0.97);
+  border: 3px solid var(--wood-mid);
+  border-radius: 20px;
+  padding: 11px 14px 12px;
+  box-shadow: 0 14px 36px rgba(42, 24, 12, 0.38), inset 0 0 0 2px #f2dfc0;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.reg-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.reg-title-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.reg-badge {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 14px;
+  font-weight: 900;
+  color: #6b3c0b;
+  background: linear-gradient(180deg, #ffe9a6, #ffd46b);
+  border: 1.5px solid #d99326;
+  border-radius: 999px;
+  padding: 2px 11px;
+}
+
+.reg-queue-pill {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fffaf0;
+  background: #c7692c;
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+
+.reg-close-btn {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--wood-dark);
+  background: #efe2cb;
+  border: 1.5px solid #cbb08b;
+  border-radius: 999px;
+  padding: 4px 11px;
+  cursor: pointer;
+}
+
+.reg-close-btn:active {
+  transform: scale(0.95);
+}
+
+.reg-body {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 10px;
+}
+
+.reg-cat-avatar {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: #f8eed9;
+  border: 2px solid #e0c79e;
+  border-radius: 14px;
+  padding: 4px 6px;
+  width: 84px;
+}
+
+#reg-cat-canvas {
+  width: 66px;
+  height: 66px;
+  object-fit: contain;
+}
+
+.reg-cat-name {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--wood-dark);
+  line-height: 1.15;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 76px;
+}
+
+.reg-speech-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reg-dialogue-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  background: #fffdf8;
+  border: 2px solid #d9bc91;
+  border-radius: 13px;
+  padding: 8px 10px;
+}
+
+.reg-hint-icon {
+  flex-shrink: 0;
+  font-size: 18px;
+  line-height: 1.2;
+}
+
+.reg-dialogue-text {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #3f2818;
+  line-height: 1.4;
+}
+
+.reg-correction-box {
+  background: #fff0e6;
+  border: 2px solid #e38252;
+  border-radius: 10px;
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #9e3914;
+  line-height: 1.35;
+}
+
+.reg-price-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.reg-price-btn {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border-radius: 14px;
+  padding: 9px 10px;
+  cursor: pointer;
+  border: 2.5px solid;
+  transition: transform 0.08s ease, box-shadow 0.12s ease;
+}
+
+.reg-price-btn:hover {
+  transform: translateY(-1px);
+}
+
+.reg-price-btn:active {
+  transform: scale(0.96);
+}
+
+.reg-btn-tourist {
+  background: linear-gradient(180deg, #ffbe5c 0%, #e88625 100%);
+  border-color: #b85d0f;
+  color: #fffef9;
+  box-shadow: 0 4px 12px rgba(214, 114, 21, 0.3);
+}
+
+.reg-btn-local {
+  background: linear-gradient(180deg, #74b85e 0%, #4b8f39 100%);
+  border-color: #336924;
+  color: #fffef9;
+  box-shadow: 0 4px 12px rgba(68, 133, 50, 0.3);
+}
+
+.reg-price-val {
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1.1;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+.reg-price-sub {
+  font-family: 'M PLUS Rounded 1c', sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  opacity: 0.96;
+}
+
+/* Smartphone Landscape & Virtual Landscape: fit Register Panel squarely between Joystick & Action Btn! */
+@media (max-height: 500px) {
+  .waiting-register-banner {
+    padding: 5px 10px;
+    font-size: 11.5px;
+    margin-bottom: 6px;
+  }
+  .chalk-register-note {
+    padding: 5px 9px;
+    font-size: 11px;
+    margin-bottom: 6px;
+  }
+  .register-panel {
+    bottom: calc(8px + var(--safe-bottom));
+    width: min(400px, calc(100% - 236px));
+    padding: 7px 10px 8px;
+    border-radius: 16px;
+  }
+  .reg-header {
+    margin-bottom: 5px;
+  }
+  .reg-badge {
+    font-size: 12px;
+    padding: 1px 9px;
+  }
+  .reg-close-btn {
+    font-size: 11px;
+    padding: 2px 9px;
+  }
+  .reg-body {
+    gap: 8px;
+    margin-bottom: 7px;
+  }
+  .reg-cat-avatar {
+    width: 62px;
+    padding: 3px 4px;
+    border-radius: 11px;
+  }
+  #reg-cat-canvas {
+    width: 48px;
+    height: 48px;
+  }
+  .reg-cat-name {
+    font-size: 9.5px;
+    max-width: 56px;
+  }
+  .reg-dialogue-box {
+    padding: 5px 8px;
+    gap: 5px;
+  }
+  .reg-hint-icon {
+    font-size: 15px;
+  }
+  .reg-dialogue-text {
+    font-size: 11.5px;
+    line-height: 1.3;
+  }
+  .reg-correction-box {
+    font-size: 10.5px;
+    padding: 4px 7px;
+  }
+  .reg-price-buttons {
+    gap: 7px;
+  }
+  .reg-price-btn {
+    padding: 6px 6px;
+    border-radius: 11px;
+  }
+  .reg-price-val {
+    font-size: 16px;
+  }
+  .reg-price-sub {
+    font-size: 9.5px;
+  }
+}
+
+#app.virtual-landscape .register-panel {
+  bottom: 8px;
+  width: min(400px, calc(100% - 236px));
+  padding: 7px 10px 8px;
+  border-radius: 16px;
+}
+#app.virtual-landscape .reg-header {
+  margin-bottom: 5px;
+}
+#app.virtual-landscape .reg-body {
+  gap: 8px;
+  margin-bottom: 7px;
+}
+#app.virtual-landscape .reg-cat-avatar {
+  width: 62px;
+  padding: 3px 4px;
+}
+#app.virtual-landscape #reg-cat-canvas {
+  width: 48px;
+  height: 48px;
+}
+#app.virtual-landscape .reg-dialogue-text {
+  font-size: 11.5px;
+}
+#app.virtual-landscape .reg-price-btn {
+  padding: 6px 6px;
+}
+#app.virtual-landscape .reg-price-val {
+  font-size: 16px;
+}
+#app.virtual-landscape .reg-price-sub {
+  font-size: 9.5px;
 }
