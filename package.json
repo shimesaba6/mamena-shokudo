@@ -1,0 +1,19 @@
+{
+  "name": "mamena-shokudo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host --port 5179",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host --port 4179"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vite": "^6.0.7"
+  },
+  "dependencies": {
+    "@types/three": "^0.188.0",
+    "three": "^0.188.0"
+  }
+}

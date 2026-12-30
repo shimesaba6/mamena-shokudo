@@ -1,0 +1,325 @@
+export type DifficultyKey = 'easy' | 'normal' | 'hard';
+
+export type ScreenId = 'title' | 'menu' | 'play' | 'result';
+
+export type MenuChoice = 'A' | 'B';
+
+export type SideType = 'salad' | 'kobachi';
+
+export interface LunchSet {
+  choice: MenuChoice;
+  mainName: string;
+  mainShort: string;
+  mainColor: string;
+  sideName: string;
+  sideShort: string;
+  sideType: SideType;
+  requiresDressing: boolean;
+}
+
+export interface DailyMenu {
+  lunchA: LunchSet;
+  lunchB: LunchSet;
+  soupName: string;
+  soupShort: string;
+  soupColor: string;
+}
+
+export interface DifficultyConfig {
+  key: DifficultyKey;
+  label: string;
+  subtitle: string;
+  maxConcurrentGuests: number;
+  spawnIntervalMin: number;
+  spawnIntervalMax: number;
+  initialSpawnDelay: number;
+  idleToDistractedSec: number; // お客さんが寝始める／遊び始めるまでの猶予
+  chefCookDurationSec: number;
+  eatDurationMin: number;
+  eatDurationMax: number;
+  targetServedForS: number;
+  targetServedForA: number;
+  targetServedForB: number;
+}
+
+export interface CatProfile {
+  id: string;
+  fileName: string;
+  name: string;
+  role: 'player' | 'chef' | 'customer';
+  playLines: string[];
+  happyLines: string[];
+  sleepTendency: number; // 0..1 probability of sleeping vs playing when waiting
+}
+
+export interface GridPoint {
+  x: number;
+  y: number;
+}
+
+export type StationType =
+  | 'table'
+  | 'tea_station'
+  | 'fridge'
+  | 'prep_counter'
+  | 'soup_station'
+  | 'sink'
+  | 'dish_cupboard'
+  | 'stove'
+  | 'oven'
+  | 'register'
+  | 'bookshelf_decor';
+
+export interface SeatDef {
+  x: number; // tile x where cat sits visually
+  y: number; // tile y where cat sits visually
+  facing: 'up' | 'down' | 'left' | 'right';
+}
+
+export interface TableDef {
+  id: number; // 1..7
+  badge: string; // ①..⑦
+  label: string;
+  shape: 'rect' | 'round' | 'counter';
+  // Solid table tiles
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  seats: SeatDef[];
+  primarySeatIndex: number;
+  // Walkable interaction tiles around table
+  interactTiles: GridPoint[];
+  hasSofa?: { x: number; y: number; w: number; h: number };
+}
+
+export interface StationDef {
+  id: string;
+  type: StationType;
+  label: string;
+  subLabel?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  interactTiles: GridPoint[];
+  fridgeKind?: 'salad' | 'kobachi' | 'auto';
+  teaCupCount?: number;
+  traySlotIds?: number[];
+}
+
+export interface TraySlotDef {
+  slotId: number; // 0..6
+  x: number; // tile x on prep counter
+  y: number; // tile y on prep counter
+  interactTiles: GridPoint[];
+}
+
+export type PlayerCarryItem =
+  | { kind: 'empty' }
+  | { kind: 'tea' }
+  | { kind: 'side'; sideType: SideType; label: string }
+  | { kind: 'soup'; label: string }
+  | { kind: 'tray_ready'; tableId: number; menuChoice: MenuChoice }
+  | { kind: 'dirty_dishes'; tableId: number; dirtySince: number }
+  | { kind: 'clean_dishes'; tableId: number; dirtySince: number };
+
+export interface OrderMemo {
+  tableId: number;
+  menuChoice: MenuChoice;
+  takenAt: number;
+  readyToOrderAt: number;
+}
+
+export type CustomerState =
+  | 'entering'
+  | 'waiting_tea'
+  | 'deciding'
+  | 'waiting_order'
+  | 'waiting_food'
+  | 'sleeping'
+  | 'playing'
+  | 'waking_up'
+  | 'eating'
+  | 'walking_to_register'
+  | 'waiting_register'
+  | 'paying'
+  | 'leaving';
+
+export interface CustomerEntity {
+  uid: number;
+  catId: string;
+  tableId: number;
+  seatIndex: number;
+  x: number; // world tile coordinates (float)
+  y: number;
+  facing: number; // 1 right, -1 left
+  state: CustomerState;
+  resumeState: 'waiting_tea' | 'waiting_order' | 'waiting_food';
+  menuChoice: MenuChoice | null;
+  path: GridPoint[];
+  stateTimer: number;
+  idleTimer: number; // counts toward sleeping/playing
+  animTime: number;
+  bubbleText: string | null;
+  bubbleTimer: number;
+  // Metrics timestamps
+  seatedAt: number;
+  teaServedAt: number;
+  orderReadyAt: number;
+  orderTakenAt: number;
+  foodServedAt: number;
+  registerQueueSlot: number;
+  hadDistractionThisWait: boolean;
+}
+
+export type TraySideState = 'none' | 'salad_undressed' | 'salad_dressed' | 'kobachi_done';
+
+export interface KitchenTray {
+  slotId: number;
+  tableId: number;
+  menuChoice: MenuChoice;
+  requiredSide: SideType;
+  sideState: TraySideState;
+  hasSoup: boolean;
+  hasMain: boolean;
+  dressingProgress: number; // 0..1
+  createdAt: number;
+  completedAt: number | null;
+}
+
+export type MainOrderStatus = 'queued' | 'cooking' | 'ready_waiting_tray' | 'plated';
+
+export interface ChefOrder {
+  orderId: number;
+  tableId: number;
+  menuChoice: MenuChoice;
+  status: MainOrderStatus;
+  cookProgress: number; // 0..1
+  receivedAt: number;
+}
+
+export type ChefState =
+  | 'idle'
+  | 'walking_to_stove'
+  | 'cooking'
+  | 'walking_to_tray'
+  | 'plating'
+  | 'walking_to_register'
+  | 'checkout';
+
+export interface ChefEntity {
+  x: number;
+  y: number;
+  facing: number;
+  state: ChefState;
+  path: GridPoint[];
+  activeOrderId: number | null;
+  activeCustomerUid: number | null;
+  actionTimer: number;
+  animTime: number;
+  bubbleText: string | null;
+  bubbleTimer: number;
+}
+
+export interface PlayerEntity {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: number;
+  animTime: number;
+  isMoving: boolean;
+  carry: PlayerCarryItem;
+  memos: OrderMemo[];
+  path: GridPoint[];
+  pendingInteractTarget: PendingTarget | null;
+  busyAction: BusyAction | null;
+  footstepAccum: number;
+}
+
+export interface BusyAction {
+  kind: 'dressing' | 'washing' | 'pouring_tea' | 'ladling_soup';
+  targetId: string;
+  slotId?: number;
+  progress: number; // 0..1
+  duration: number;
+  x: number;
+  y: number;
+}
+
+export type PendingTarget =
+  | { kind: 'table'; tableId: number }
+  | { kind: 'station'; stationId: string; slotId?: number }
+  | { kind: 'chef' };
+
+export interface TableRuntime {
+  tableId: number;
+  occupantUid: number | null;
+  dirty: boolean;
+  dirtySince: number;
+  hasTeaCup: boolean;
+  hasServedMeal: boolean;
+  servedMenuChoice: MenuChoice | null;
+}
+
+export interface FloatingEffect {
+  id: number;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+  vy: number;
+}
+
+export interface GameMetrics {
+  teaTimes: number[];
+  orderRelayTimes: number[];
+  prepCorrectSteps: number;
+  prepMistakes: number;
+  dressingsCompleted: number;
+  soupsLadled: number;
+  trayPrepDurations: number[];
+  serveTimes: number[];
+  sleepCount: number;
+  playCount: number;
+  wakeCount: number;
+  cleanupTimes: number[];
+  cleanupCyclesCompleted: number;
+  totalGuestsArrived: number;
+  mealsServed: number;
+  checkoutsCompleted: number;
+}
+
+export interface CategoryScore {
+  key: 'tea' | 'order' | 'prep' | 'serve' | 'cleanup';
+  label: string;
+  score: number; // 0..100
+  metricSummary: string;
+  goodQuote: string;
+  tipQuote: string;
+  hasSamples: boolean;
+}
+
+export interface EvaluationResult {
+  rank: 'S' | 'A' | 'B' | 'C';
+  totalScore: number;
+  headline: string;
+  goods: CategoryScore[];
+  tips: CategoryScore[];
+  allCategories: CategoryScore[];
+  metrics: GameMetrics;
+}
+
+export interface InteractHint {
+  label: string;
+  actionText: string;
+  shortIcon?: string;
+  shortLabel?: string;
+  x: number;
+  y: number;
+  target: PendingTarget;
+  isHoldAction?: boolean;
+}

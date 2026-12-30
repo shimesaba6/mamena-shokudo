@@ -1,0 +1,55 @@
+import type { DifficultyConfig, DifficultyKey } from '../types/game';
+
+export const SHIFT_DURATION_SECONDS = 300; // 5 minutes real time (11:30 -> 14:00)
+export const LAST_ORDER_REMAINING_SECONDS = 25; // Stop spawning new guests in final 25s
+
+export const DIFFICULTIES: Record<DifficultyKey, DifficultyConfig> = {
+  easy: {
+    key: 'easy',
+    label: '簡単',
+    subtitle: 'かなりゆったり島じかん',
+    maxConcurrentGuests: 2,
+    spawnIntervalMin: 26,
+    spawnIntervalMax: 35,
+    initialSpawnDelay: 3.0,
+    idleToDistractedSec: 46,
+    chefCookDurationSec: 4.8,
+    eatDurationMin: 13,
+    eatDurationMax: 17,
+    targetServedForS: 5,
+    targetServedForA: 4,
+    targetServedForB: 2,
+  },
+  normal: {
+    key: 'normal',
+    label: '普通',
+    subtitle: 'ほのぼのちょうどよいテンポ',
+    maxConcurrentGuests: 3,
+    spawnIntervalMin: 18,
+    spawnIntervalMax: 25,
+    initialSpawnDelay: 2.8,
+    idleToDistractedSec: 34,
+    chefCookDurationSec: 5.5,
+    eatDurationMin: 13,
+    eatDurationMax: 17,
+    targetServedForS: 7,
+    targetServedForA: 5,
+    targetServedForB: 3,
+  },
+  hard: {
+    key: 'hard',
+    label: '難しい',
+    subtitle: '程よいにぎわいランチ',
+    maxConcurrentGuests: 5,
+    spawnIntervalMin: 12,
+    spawnIntervalMax: 18,
+    initialSpawnDelay: 2.2,
+    idleToDistractedSec: 25,
+    chefCookDurationSec: 6.0,
+    eatDurationMin: 12,
+    eatDurationMax: 16,
+    targetServedForS: 10,
+    targetServedForA: 7,
+    targetServedForB: 4,
+  },
+};

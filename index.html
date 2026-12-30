@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>まめな食堂 〜大崎下島の島ねこ接客日和〜</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700;800&family=Zen+Maru+Gothic:wght@500;700;900&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <!-- スマホ縦向き時の横向き案内オーバーレイ -->
+      <div id="rotate-overlay" class="rotate-overlay hidden">
+        <div class="rotate-card">
+          <div class="rotate-icon">📱</div>
+          <h2>スマホを横向きにして遊んでね</h2>
+          <p>『まめな食堂』は横画面でゆったり遊べる古民家ジオラマゲームにゃ🐾</p>
+        </div>
+      </div>
+
+      <!-- タイトル画面 -->
+      <section id="screen-title" class="screen screen-active">
+        <div class="title-card">
+          <div class="title-badge">広島県・大崎下島 古民家3Dジオラマ接客シミュレーション</div>
+          <h1 class="title-logo">まめな食堂</h1>
+          <p class="title-subtitle">〜島ねこたちと過ごす、ほのぼのランチの5分間〜</p>
+
+          <div class="title-cast-preview" id="title-cast-preview">
+            <!-- JSで透過済み猫キャラ13種を並べて表示 -->
+          </div>
+
+          <div class="difficulty-section">
+            <h2 class="section-heading">営業の忙しさを選んでください</h2>
+            <div class="difficulty-grid" id="difficulty-grid">
+              <button class="diff-card" data-difficulty="easy">
+                <div class="diff-header">
+                  <span class="diff-icon">🍊</span>
+                  <span class="diff-name">簡単</span>
+                  <span class="diff-tag">かなりゆったり</span>
+                </div>
+                <p class="diff-desc">同時に最大2組まで。来店もゆっくりで猶予も長めなので、初めてでものんびり楽しめます。</p>
+              </button>
+              <button class="diff-card diff-selected" data-difficulty="normal">
+                <div class="diff-header">
+                  <span class="diff-icon">🍋</span>
+                  <span class="diff-name">普通</span>
+                  <span class="diff-tag">おすすめ</span>
+                </div>
+                <p class="diff-desc">同時に最大3組まで。1人でも無理なく段取りを楽しめる、ほのぼのちょうどよいテンポです。</p>
+              </button>
+              <button class="diff-card" data-difficulty="hard">
+                <div class="diff-header">
+                  <span class="diff-icon">🐟</span>
+                  <span class="diff-name">難しい</span>
+                  <span class="diff-tag">程よいやりごたえ</span>
+                </div>
+                <p class="diff-desc">最大4〜5組が来店！賑やかなランチタイムで動線の工夫と手際のよさが光ります。</p>
+              </button>
+            </div>
+          </div>
+
+          <div class="title-controls-note">
+            <span>⌨️ WASD / 矢印移動 ＋ Space / Enter アクション</span>
+            <span>🖱️ クリック移動 ／ 📱 スマホ横画面ジョイスティック対応</span>
+          </div>
+
+          <div class="title-actions">
+            <button id="btn-to-menu" class="btn-primary">本日のメニューを確認して開店する</button>
+          </div>
+          <p id="asset-loading-status" class="loading-status">島ねこたちをお迎え中…</p>
+        </div>
+      </section>
+
+      <!-- 本日のメニュー（黒板UI）画面 -->
+      <section id="screen-menu" class="screen">
+        <div class="chalkboard-wrap">
+          <div class="chalkboard">
+            <div class="chalkboard-top">
+              <span class="chalk-date">11:30 〜 14:00 ランチ営業</span>
+              <span class="chalk-diff-pill" id="menu-diff-badge">難易度：普通</span>
+            </div>
+            <h2 class="chalk-title">本日のまめなランチ</h2>
+            <p class="chalk-sub">大崎下島の恵みたっぷり・日替わり定食</p>
+
+            <div class="chalk-menu-grid">
+              <div class="chalk-lunch-box lunch-a">
+                <div class="lunch-badge">A ランチ</div>
+                <h3 class="lunch-main" id="menu-a-main">-</h3>
+                <div class="lunch-details">
+                  <div class="lunch-detail-row">
+                    <span class="detail-label">副菜（冷蔵庫）</span>
+                    <span class="detail-val" id="menu-a-side">-</span>
+                  </div>
+                  <div class="lunch-detail-row" id="menu-a-dressing-row">
+                    <span class="detail-label">仕上げ</span>
+                    <span class="detail-tag dressing-tag">🥗 調理台でドレッシングかけ</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="chalk-lunch-box lunch-b">
+                <div class="lunch-badge">B ランチ</div>
+                <h3 class="lunch-main" id="menu-b-main">-</h3>
+                <div class="lunch-details">
+                  <div class="lunch-detail-row">
+                    <span class="detail-label">副菜（冷蔵庫）</span>
+                    <span class="detail-val" id="menu-b-side">-</span>
+                  </div>
+                  <div class="lunch-detail-row" id="menu-b-dressing-row">
+                    <span class="detail-label">仕上げ</span>
+                    <span class="detail-tag dressing-tag">🥗 調理台でドレッシングかけ</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="chalk-soup-bar">
+              <span class="soup-icon">🍲</span>
+              <span class="soup-label">本日のスープ（共通・炊飯ジャー横）：</span>
+              <strong id="menu-soup-name">-</strong>
+            </div>
+
+            <div class="chalk-flow-summary">
+              <div class="flow-step">① 本棚でお茶を注いで提供</div>
+              <div class="flow-arrow">→</div>
+              <div class="flow-step">② 注文を聞いて料理長へ伝達</div>
+              <div class="flow-arrow">→</div>
+              <div class="flow-step">③ 調理台でおぼん・副菜・スープ準備</div>
+              <div class="flow-arrow">→</div>
+              <div class="flow-step">④ 料理長がメインをのせたら配膳！</div>
+              <div class="flow-arrow">→</div>
+              <div class="flow-step">⑤ 食後の食器回収→洗い場→食器戸棚</div>
+            </div>
+
+            <div class="chalk-actions">
+              <button id="btn-reroll-menu" class="btn-secondary">別のメニューにする</button>
+              <button id="btn-start-game" class="btn-primary">のれんを出して営業スタート！</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 本編プレイ画面（100% フルウィンドウ3Dジオラマ＋最小フローティングHUD＋スマホ操作） -->
+      <section id="screen-play" class="screen">
+        <div class="fullscreen-stage" id="canvas-stage">
+          <canvas id="game-canvas"></canvas>
+          <canvas id="overlay-canvas"></canvas>
+
+          <!-- 左上：大きくて見やすいオーバークック風 進行中注文伝票 -->
+          <div id="hud-tickets" class="hud-tickets"></div>
+
+          <!-- 右上：時計＆スコア 最小丸角バッジ＋操作アイコン -->
+          <div class="hud-top-right">
+            <div class="hud-status-pill">
+              <div class="hud-time-block">
+                <span class="hud-hourglass">⏳</span>
+                <div class="hud-time-info">
+                  <div class="hud-time-nums">
+                    <strong id="hud-remaining">05:00</strong>
+                    <span id="hud-clock" class="hud-clock-sub">11:30</span>
+                  </div>
+                  <div class="hud-mini-bar">
+                    <div class="hud-mini-bar-fill" id="hud-time-bar"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="hud-divider"></div>
+              <div class="hud-score-block" title="本日の提供数">
+                <span>🍽️</span>
+                <strong id="hud-served">0</strong>
+              </div>
+            </div>
+
+            <div class="hud-icon-group">
+              <button id="btn-peek-menu" class="hud-circle-btn" title="本日のメニューを見る">📋</button>
+              <button id="btn-toggle-bgm" class="hud-circle-btn" title="BGM・効果音 オン／オフ">🔊</button>
+              <button id="btn-pause" class="hud-circle-btn" title="一時停止">⏸</button>
+            </div>
+          </div>
+
+          <!-- クリック時だけ開くミニ黒板ポップオーバー -->
+          <div id="menu-popover" class="menu-popover hidden">
+            <div class="mp-title">本日のランチ黒板</div>
+            <div class="mp-row"><span class="tag-a">A</span><div><strong id="hud-menu-a-main">-</strong><div id="hud-menu-a-side" class="mp-sub">-</div></div></div>
+            <div class="mp-row"><span class="tag-b">B</span><div><strong id="hud-menu-b-main">-</strong><div id="hud-menu-b-side" class="mp-sub">-</div></div></div>
+            <div class="mp-soup">🍲 <span id="hud-menu-soup">-</span></div>
+          </div>
+
+          <!-- 下部中央：持ち物小バッジ ＋ 近接時のみ現れるコンテキストガイドピル -->
+          <div class="hud-bottom-center">
+            <div id="hud-action-pill" class="hud-action-pill hidden"></div>
+            <div id="hud-carry-pill" class="hud-carry-pill">
+              <span id="hud-carry-emoji">🐾</span>
+              <span id="hud-carry-text">てぶら</span>
+            </div>
+          </div>
+
+          <!-- スマホ専用バーチャルコントローラー（タッチ端末検出時に自動表示） -->
+          <div id="touch-controls" class="touch-controls">
+            <div id="virtual-joystick" class="virtual-joystick" aria-label="移動ジョイスティック">
+              <div class="joystick-ring"></div>
+              <div id="joystick-knob" class="joystick-knob">🐾</div>
+            </div>
+
+            <button id="touch-action-btn" class="touch-action-btn" type="button" aria-label="アクション">
+              <span id="touch-action-icon" class="ta-icon">🐾</span>
+              <span id="touch-action-label" class="ta-label">アクション</span>
+            </button>
+          </div>
+
+          <div id="toast-banner" class="toast-banner hidden"></div>
+
+          <!-- 一時停止オーバーレイ -->
+          <div id="pause-overlay" class="pause-overlay hidden">
+            <div class="pause-box">
+              <h3>ちょっと一休み中</h3>
+              <p>大崎下島の風にあたりながら深呼吸にゃ〜</p>
+              <div class="pause-actions">
+                <button id="btn-resume" class="btn-primary">営業を再開する</button>
+                <button id="btn-finish-early" class="btn-secondary">ここで営業を終了してリザルトへ</button>
+                <button id="btn-quit-title" class="btn-ghost">タイトルへ戻る</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- リザルト画面 -->
+      <section id="screen-result" class="screen">
+        <div class="result-card">
+          <div class="result-effects" id="result-effects"></div>
+          <div class="result-header">
+            <div class="result-subtitle">本日のランチ営業おつかれさまでした！</div>
+            <h2 class="result-title">料理長からの営業リザルト</h2>
+          </div>
+
+          <div class="result-hero">
+            <div class="result-chef-wrap">
+              <canvas id="result-chef-canvas" width="240" height="200"></canvas>
+              <div class="chef-name-plate">まめな食堂・料理長</div>
+            </div>
+            <div class="result-rank-wrap">
+              <div class="rank-caption">本日の総合評価</div>
+              <div class="rank-seal" id="result-rank-seal">A</div>
+              <div class="rank-headline" id="result-rank-headline">心あたたまる素敵な接客だったにゃ！</div>
+              <div class="result-kpi-row">
+                <div class="kpi-pill"><span>来店数</span><strong id="res-arrived">0組</strong></div>
+                <div class="kpi-pill"><span>配膳数</span><strong id="res-served">0食</strong></div>
+                <div class="kpi-pill"><span>会計完了</span><strong id="res-checkout">0組</strong></div>
+                <div class="kpi-pill"><span>片付け完了</span><strong id="res-cleaned">0回</strong></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="result-feedback-grid">
+            <div class="feedback-box feedback-good">
+              <h3>🌟 特に上手にできた工程</h3>
+              <ul id="result-good-list"></ul>
+            </div>
+            <div class="feedback-box feedback-tip">
+              <h3>🌱 次はもう少し工夫できそうな工程</h3>
+              <ul id="result-tip-list"></ul>
+            </div>
+          </div>
+
+          <div class="result-metrics-strip" id="result-metrics-strip"></div>
+
+          <div class="result-actions">
+            <button id="btn-retry" class="btn-primary">もういちど営業する</button>
+            <button id="btn-back-title" class="btn-secondary">タイトルへ戻る</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
