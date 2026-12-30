@@ -57,6 +57,7 @@ export const PLAYER_SPAWNS: Record<PlayerSlot, GridPoint> = {
   1: { x: 11, y: 23 },
   2: { x: 12, y: 23 },
   3: { x: 11, y: 24 },
+  4: { x: 12, y: 24 },
 };
 export const CHEF_HOME: GridPoint = { x: 18, y: 15 };
 export const CHEF_STOVE_POS: GridPoint = { x: 19, y: 15 };

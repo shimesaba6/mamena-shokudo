@@ -1,5 +1,5 @@
 import { getAllLoadedSprites, getCatSprite } from '../assets/spriteLoader';
-import { getCatById } from '../data/cats';
+import { getCatById, PLAYABLE_CATS } from '../data/cats';
 import { DIFFICULTIES, SHIFT_DURATION_SECONDS } from '../data/difficulty';
 import { TABLES } from '../data/mapLayout';
 import type { GameSnapshot } from '../engine/gameEngine';
@@ -51,6 +51,7 @@ export class UIController {
   private toastTimer: number | null = null;
   private ticketDomMap = new Map<number, TicketDom>();
   private lastRegRenderKey = '';
+  private onLobbySelfCardClick?: () => void;
 
   constructor() {
     this.screens = {
@@ -60,6 +61,127 @@ export class UIController {
       play: document.getElementById('screen-play')!,
       result: document.getElementById('screen-result')!,
     };
+  }
+
+  public setOnLobbySelfCardClick(cb: () => void): void {
+    this.onLobbySelfCardClick = cb;
+  }
+
+  private drawCatPortrait(
+    canvas: HTMLCanvasElement | null,
+    catId: string,
+    pad = 4
+  ): void {
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const sprite = getCatSprite(catId);
+    if (!sprite) return;
+    const { bounds } = sprite;
+    const availW = Math.max(8, canvas.width - pad * 2);
+    const availH = Math.max(8, canvas.height - pad * 2);
+    const scale = Math.min(availW / bounds.w, availH / bounds.h);
+    const dw = bounds.w * scale;
+    const dh = bounds.h * scale;
+    ctx.drawImage(
+      sprite.canvas,
+      bounds.x,
+      bounds.y,
+      bounds.w,
+      bounds.h,
+      (canvas.width - dw) / 2,
+      (canvas.height - dh) / 2,
+      dw,
+      dh
+    );
+  }
+
+  /** 全12種のキャラクター選択ポップアップを初期化（画像ロード後に呼び出し） */
+  public initCatPicker(
+    initialCatId: string,
+    onSelect: (catId: string) => void
+  ): void {
+    const grid = document.getElementById('cat-picker-grid');
+    const modal = document.getElementById('cat-picker-modal');
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    for (const cat of PLAYABLE_CATS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cat-pick-card';
+      btn.dataset.catId = cat.id;
+
+      const check = document.createElement('span');
+      check.className = 'cat-pick-check';
+      check.textContent = '✓';
+
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      this.drawCatPortrait(c, cat.id, 4);
+
+      const label = document.createElement('span');
+      label.className = 'cat-pick-name';
+      label.textContent = cat.name;
+
+      btn.append(check, c, label);
+      btn.addEventListener('click', () => {
+        onSelect(cat.id);
+        this.closeCatPicker();
+      });
+      grid.appendChild(btn);
+    }
+
+    document.getElementById('btn-close-cat-picker')?.addEventListener('click', () => {
+      this.closeCatPicker();
+    });
+    modal?.addEventListener('click', (e) => {
+      if (e.target === modal) {
+        this.closeCatPicker();
+      }
+    });
+
+    this.updateSelectedCatPreviews(initialCatId);
+  }
+
+  public openCatPicker(currentCatId: string): void {
+    this.updateSelectedCatPreviews(currentCatId);
+    document.getElementById('cat-picker-modal')?.classList.remove('hidden');
+  }
+
+  public closeCatPicker(): void {
+    document.getElementById('cat-picker-modal')?.classList.add('hidden');
+  }
+
+  public isCatPickerOpen(): boolean {
+    const modal = document.getElementById('cat-picker-modal');
+    return Boolean(modal && !modal.classList.contains('hidden'));
+  }
+
+  public updateSelectedCatPreviews(catId: string): void {
+    const cat = getCatById(catId);
+    this.drawCatPortrait(
+      document.getElementById('title-selected-cat-canvas') as HTMLCanvasElement | null,
+      cat.id,
+      3
+    );
+    const titleName = document.getElementById('title-selected-cat-name');
+    if (titleName) titleName.textContent = cat.name;
+
+    this.drawCatPortrait(
+      document.getElementById('lobby-selected-cat-canvas') as HTMLCanvasElement | null,
+      cat.id,
+      3
+    );
+    const lobbyName = document.getElementById('lobby-selected-cat-name');
+    if (lobbyName) lobbyName.textContent = cat.name;
+
+    const cards = document.querySelectorAll<HTMLButtonElement>('.cat-pick-card');
+    cards.forEach((card) => {
+      card.classList.toggle('selected', card.dataset.catId === cat.id);
+    });
   }
 
   public initIngredientGrid(onPick: (ingredientId: string) => void): void {
@@ -165,28 +287,54 @@ export class UIController {
 
     const joinedCount = info.members.filter((m) => m.connected).length;
     const countPill = document.getElementById('waiting-count-pill');
-    if (countPill) countPill.textContent = `参加中 ${joinedCount} / 3人`;
+    if (countPill) countPill.textContent = `参加中 ${joinedCount} / 4人`;
 
     const regBanner = document.getElementById('waiting-register-rule-banner');
     if (regBanner) regBanner.classList.toggle('hidden', joinedCount < 3);
 
     const grid = document.getElementById('waiting-members-grid');
     if (grid) {
-      grid.innerHTML = info.members
-        .map((m) => {
-          const isMe = m.slot === info.mySlot;
-          const colorCls = `member-p${m.slot}`;
-          return `
-            <div class="member-card ${colorCls} ${m.connected ? 'member-joined' : 'member-empty'}">
-              <div class="member-ring-dot"></div>
-              <div class="member-info">
-                <strong>${m.slot}P${isMe ? '（あなた）' : ''}</strong>
-                <span>${m.connected ? (m.isHost ? 'ホスト準備OK' : '参加OK!') : '募集中…'}</span>
-              </div>
-            </div>
-          `;
-        })
-        .join('');
+      grid.innerHTML = '';
+      for (const m of info.members) {
+        const isMe = m.slot === info.mySlot;
+        const card = document.createElement('div');
+        card.className = `member-card member-p${m.slot} ${m.connected ? 'member-joined' : 'member-empty'} ${isMe ? 'member-self' : ''}`;
+        if (isMe) {
+          card.title = 'タップして自分のキャラクターを変更';
+          card.addEventListener('click', () => this.onLobbySelfCardClick?.());
+        }
+
+        const dot = document.createElement('div');
+        dot.className = 'member-ring-dot';
+
+        const avatarWrap = document.createElement('div');
+        avatarWrap.className = 'member-avatar-wrap';
+        if (m.connected) {
+          const c = document.createElement('canvas');
+          c.width = 40;
+          c.height = 40;
+          this.drawCatPortrait(c, m.catId, 3);
+          avatarWrap.appendChild(c);
+        } else {
+          const ph = document.createElement('span');
+          ph.className = 'member-avatar-empty';
+          ph.textContent = '🐾';
+          avatarWrap.appendChild(ph);
+        }
+
+        const infoBox = document.createElement('div');
+        infoBox.className = 'member-info';
+        const strong = document.createElement('strong');
+        strong.textContent = `${m.slot}P${isMe ? '（自分）' : ''}`;
+        const sub = document.createElement('span');
+        sub.textContent = m.connected
+          ? getCatById(m.catId).name
+          : '募集中…';
+        infoBox.append(strong, sub);
+
+        card.append(dot, avatarWrap, infoBox);
+        grid.appendChild(card);
+      }
     }
 
     // Difficulty pills: host can change; guest sees synced selection disabled
@@ -246,18 +394,18 @@ export class UIController {
     container.innerHTML = '';
 
     const shortLabels: Record<string, string> = {
-      player: 'ホール係',
+      player: 'しろねこ',
       chef: '料理長',
       yumi: 'ゆみねこ',
       umioyaji: 'うみおやじ',
       over: 'オーバーねこ',
       turi: 'つりねこ',
-      keki: 'ケーキ屋',
+      keki: 'ケーキ屋ねこ',
       kagamimoti: 'かがみもち',
-      lemoneko: 'れもねこ',
+      lemoneko: 'れもんねこ',
       osusowake: 'おすそわけ',
       kaki: 'かきねこ',
-      shop: 'ショップ',
+      shop: 'ショップねこ',
       tokei: 'とけいねこ',
     };
 

@@ -3,7 +3,7 @@ import type { CatProfile } from '../types/game';
 export const PLAYER_CAT: CatProfile = {
   id: 'player',
   fileName: 'assets/characters/player.png',
-  name: 'ホール係ねこ',
+  name: 'しろねこ',
   role: 'player',
   playLines: [],
   happyLines: [],
@@ -33,7 +33,7 @@ export const CUSTOMER_CATS: CatProfile[] = [
   {
     id: 'umioyaji',
     fileName: 'assets/characters/customers/umioyaji.png',
-    name: 'うみおやじねこ',
+    name: 'うみおやじ',
     role: 'customer',
     playLines: ['瀬戸内の海風が最高じゃ♪', 'クーラーボックス満タンだぜ', 'アロハ日和じゃのう〜'],
     happyLines: ['うまいっ！大漁級じゃ！', '島の味はやっぱり別格だぜ'],
@@ -42,7 +42,7 @@ export const CUSTOMER_CATS: CatProfile[] = [
   {
     id: 'over',
     fileName: 'assets/characters/customers/over.png',
-    name: 'オーバーオールねこ',
+    name: 'オーバーねこ',
     role: 'customer',
     playLines: ['畑しごとのあとのお楽しみ♪', '古民家って落ち着くにゃ〜', 'ぽかぽかいいお天気♪'],
     happyLines: ['もりもり食べちゃうにゃ！', '午後もがんばれるおいしさ！'],
@@ -69,7 +69,7 @@ export const CUSTOMER_CATS: CatProfile[] = [
   {
     id: 'kagamimoti',
     fileName: 'assets/characters/customers/kagamimoti.png',
-    name: 'かがみもちねこ',
+    name: 'かがみもち',
     role: 'customer',
     playLines: ['もちもち〜♪', '頭のみかんゆらゆら〜', 'ぽってりくつろぎ中♪'],
     happyLines: ['ほっぺが落ちそうにゃ〜', 'おなかも心もまんぷく♪'],
@@ -78,7 +78,7 @@ export const CUSTOMER_CATS: CatProfile[] = [
   {
     id: 'lemoneko',
     fileName: 'assets/characters/customers/lemoneko.png',
-    name: 'れもねこ',
+    name: 'れもんねこ',
     role: 'customer',
     playLines: ['大崎下島レモン最高にゃ♪', 'さわやか〜✨', '葉っぱぴょこぴょこ♪'],
     happyLines: ['島のめぐみを感じるにゃ！', 'さっぱりおいし〜い♪'],
@@ -87,7 +87,7 @@ export const CUSTOMER_CATS: CatProfile[] = [
   {
     id: 'osusowake',
     fileName: 'assets/characters/customers/osusowake.png',
-    name: 'おすそわけねこ',
+    name: 'おすそわけ',
     role: 'customer',
     playLines: ['立派なネギもらったよ♪', 'あとでおすそわけしよ〜', 'ご近所さんありがとう♪'],
     happyLines: ['心まであたたまる味にゃ〜', 'ごちそうさま、幸せ♪'],
@@ -123,6 +123,35 @@ export const CUSTOMER_CATS: CatProfile[] = [
 ];
 
 export const ALL_CATS: CatProfile[] = [PLAYER_CAT, CHEF_CAT, ...CUSTOMER_CATS];
+
+/** プレイヤー操作キャラとして選べる全12種（料理長は厨房にいるため除外。新キャラ追加時は CUSTOMER_CATS に1行足すだけ！） */
+export const PLAYABLE_CATS: CatProfile[] = [PLAYER_CAT, ...CUSTOMER_CATS];
+
+export const DEFAULT_PLAYER_CAT_ID = PLAYER_CAT.id;
+const SAVED_CAT_STORAGE_KEY = 'mamena_shokudo_player_cat_v1';
+
+export function isPlayableCatId(id: string): boolean {
+  return PLAYABLE_CATS.some((c) => c.id === id);
+}
+
+export function loadSavedPlayerCatId(): string {
+  try {
+    const saved = window.localStorage.getItem(SAVED_CAT_STORAGE_KEY);
+    if (saved && isPlayableCatId(saved)) return saved;
+  } catch {
+    // Ignore storage restriction
+  }
+  return DEFAULT_PLAYER_CAT_ID;
+}
+
+export function savePlayerCatId(catId: string): void {
+  if (!isPlayableCatId(catId)) return;
+  try {
+    window.localStorage.setItem(SAVED_CAT_STORAGE_KEY, catId);
+  } catch {
+    // Ignore storage restriction
+  }
+}
 
 export function getCatById(id: string): CatProfile {
   return ALL_CATS.find((c) => c.id === id) ?? CUSTOMER_CATS[0];

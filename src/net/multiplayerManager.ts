@@ -1,4 +1,5 @@
 import Peer, { type DataConnection } from 'peerjs';
+import { DEFAULT_PLAYER_CAT_ID, isPlayableCatId } from '../data/cats';
 import type { DailyMenu, DifficultyKey, EvaluationResult, PlayerSlot } from '../types/game';
 import { buildRoomPeerId } from './passcode';
 import type {
@@ -41,8 +42,15 @@ export class MultiplayerManager {
 
   private peer: Peer | null = null;
   private hostConn: DataConnection | null = null; // Guest -> Host
-  private guestConns = new Map<PlayerSlot, DataConnection>(); // Host -> Guests (slots 2 & 3)
+  private guestConns = new Map<PlayerSlot, DataConnection>(); // Host -> Guests (slots 2, 3, 4)
   private guestLastSeenAt = new Map<PlayerSlot, number>();
+  private slotCatIds: Record<PlayerSlot, string> = {
+    1: DEFAULT_PLAYER_CAT_ID,
+    2: DEFAULT_PLAYER_CAT_ID,
+    3: DEFAULT_PLAYER_CAT_ID,
+    4: DEFAULT_PLAYER_CAT_ID,
+  };
+  private myCatId: string = DEFAULT_PLAYER_CAT_ID;
   private heartbeatTimer: number | null = null;
   private joinTimer: number | null = null;
   private lastInputSentAt = 0;
@@ -73,36 +81,92 @@ export class MultiplayerManager {
     const slots: PlayerSlot[] = [1];
     if (this.guestConns.has(2)) slots.push(2);
     if (this.guestConns.has(3)) slots.push(3);
+    if (this.guestConns.has(4)) slots.push(4);
     return slots;
+  }
+
+  public getSlotCatIds(): Record<PlayerSlot, string> {
+    return { ...this.slotCatIds };
+  }
+
+  public setLocalCat(catId: string): void {
+    const validId = isPlayableCatId(catId) ? catId : DEFAULT_PLAYER_CAT_ID;
+    this.myCatId = validId;
+    this.slotCatIds[this.mySlot] = validId;
+    if (this.role === 'host') {
+      this.broadcastLobbyState();
+    } else if (this.role === 'guest' && this.hostConn?.open) {
+      this.sendToConn(this.hostConn, { type: 'guest_set_cat', catId: validId });
+      // Optimistically update local member list right away while Host confirms
+      if (this.lastKnownMembers.length >= this.mySlot) {
+        this.lastKnownMembers = this.lastKnownMembers.map((m) =>
+          m.slot === this.mySlot ? { ...m, catId: validId } : m
+        );
+        this.cb.onLobbyUpdated({
+          role: 'guest',
+          mySlot: this.mySlot,
+          passcode: this.passcode,
+          difficulty: this.difficulty,
+          members: this.lastKnownMembers,
+        });
+      }
+    }
   }
 
   public getMembers(): LobbyMember[] {
     return [
-      { slot: 1, connected: true, isHost: true, label: '1P（ホスト・赤）' },
+      {
+        slot: 1,
+        connected: true,
+        isHost: true,
+        label: '1P（ホスト・赤）',
+        catId: this.role === 'host' ? this.slotCatIds[1] : this.lastKnownMembers[0]?.catId ?? DEFAULT_PLAYER_CAT_ID,
+      },
       {
         slot: 2,
         connected: this.role === 'host' ? this.guestConns.has(2) : this.lastKnownMembers[1]?.connected ?? false,
         isHost: false,
         label: '2P（ゲスト・青）',
+        catId: this.role === 'host' ? this.slotCatIds[2] : this.lastKnownMembers[1]?.catId ?? DEFAULT_PLAYER_CAT_ID,
       },
       {
         slot: 3,
         connected: this.role === 'host' ? this.guestConns.has(3) : this.lastKnownMembers[2]?.connected ?? false,
         isHost: false,
         label: '3P（ゲスト・黄）',
+        catId: this.role === 'host' ? this.slotCatIds[3] : this.lastKnownMembers[2]?.catId ?? DEFAULT_PLAYER_CAT_ID,
+      },
+      {
+        slot: 4,
+        connected: this.role === 'host' ? this.guestConns.has(4) : this.lastKnownMembers[3]?.connected ?? false,
+        isHost: false,
+        label: '4P（ゲスト・緑）',
+        catId: this.role === 'host' ? this.slotCatIds[4] : this.lastKnownMembers[3]?.catId ?? DEFAULT_PLAYER_CAT_ID,
       },
     ];
   }
 
   private lastKnownMembers: LobbyMember[] = [];
 
-  /** ホストとして食材あいことばの部屋を作成 */
-  public createRoom(passcode: string[], difficulty: DifficultyKey): void {
+  /** ホストとして食材あいことばの部屋を作成（最大4人） */
+  public createRoom(
+    passcode: string[],
+    difficulty: DifficultyKey,
+    hostCatId: string = DEFAULT_PLAYER_CAT_ID
+  ): void {
     this.leaveRoom();
     this.role = 'host';
     this.mySlot = 1;
     this.passcode = [...passcode];
     this.difficulty = difficulty;
+    const validHostCat = isPlayableCatId(hostCatId) ? hostCatId : DEFAULT_PLAYER_CAT_ID;
+    this.myCatId = validHostCat;
+    this.slotCatIds = {
+      1: validHostCat,
+      2: DEFAULT_PLAYER_CAT_ID,
+      3: DEFAULT_PLAYER_CAT_ID,
+      4: DEFAULT_PLAYER_CAT_ID,
+    };
 
     const roomId = buildRoomPeerId(passcode);
     this.cb.onStatus('お部屋を準備中にゃ…');
@@ -120,10 +184,11 @@ export class MultiplayerManager {
     peer.on('connection', (conn) => {
       if (this.peer !== peer) return;
       conn.on('open', () => {
-        // Assign free slot (2 or 3)
+        // Assign free slot (2, 3, or 4)
         let assigned: PlayerSlot | null = null;
         if (!this.guestConns.has(2)) assigned = 2;
         else if (!this.guestConns.has(3)) assigned = 3;
+        else if (!this.guestConns.has(4)) assigned = 4;
 
         if (!assigned) {
           this.sendToConn(conn, { type: 'room_full' });
@@ -133,6 +198,7 @@ export class MultiplayerManager {
 
         this.guestConns.set(assigned, conn);
         this.guestLastSeenAt.set(assigned, Date.now());
+        this.slotCatIds[assigned] = DEFAULT_PLAYER_CAT_ID;
         const members = this.getMembers();
         this.sendToConn(conn, {
           type: 'welcome',
@@ -148,6 +214,7 @@ export class MultiplayerManager {
           if (this.guestConns.get(assigned!) === conn) {
             this.guestConns.delete(assigned!);
             this.guestLastSeenAt.delete(assigned!);
+            this.slotCatIds[assigned!] = DEFAULT_PLAYER_CAT_ID;
             this.broadcastLobbyState();
             this.cb.onGuestDisconnected(assigned!);
           }
@@ -167,6 +234,11 @@ export class MultiplayerManager {
             this.cb.onGuestRegisterPay(assigned!, msg.amount);
           } else if (msg.type === 'guest_register_close') {
             this.cb.onGuestRegisterClose(assigned!);
+          } else if (msg.type === 'guest_set_cat') {
+            if (isPlayableCatId(msg.catId)) {
+              this.slotCatIds[assigned!] = msg.catId;
+              this.broadcastLobbyState();
+            }
           } else if (msg.type === 'guest_bye') {
             handleLeave();
             try {
@@ -201,10 +273,11 @@ export class MultiplayerManager {
   }
 
   /** ゲストとして同じ食材あいことばの部屋へ参加 */
-  public joinRoom(passcode: string[]): void {
+  public joinRoom(passcode: string[], guestCatId: string = DEFAULT_PLAYER_CAT_ID): void {
     this.leaveRoom();
     this.role = 'guest';
     this.passcode = [...passcode];
+    this.myCatId = isPlayableCatId(guestCatId) ? guestCatId : DEFAULT_PLAYER_CAT_ID;
 
     const targetId = buildRoomPeerId(passcode);
     this.cb.onStatus('同じあいことばのお部屋を探しています…');
@@ -231,6 +304,8 @@ export class MultiplayerManager {
           this.joinTimer = null;
         }
         this.startGuestHeartbeatPing();
+        // Send saved character choice immediately upon connecting!
+        this.sendToConn(conn, { type: 'guest_set_cat', catId: this.myCatId });
         this.cb.onStatus('お部屋に接続しました！メンバー情報を同期中…');
       });
 
@@ -272,7 +347,7 @@ export class MultiplayerManager {
   private handleHostMessage(msg: HostToGuestMsg): void {
     switch (msg.type) {
       case 'room_full':
-        this.cb.onStatus('このお部屋は満員（3/3人）だったにゃ。別のあいことばで遊ぼうね', true);
+        this.cb.onStatus('このお部屋は満員（4/4人）だったにゃ。別のあいことばで遊ぼうね', true);
         this.leaveRoom();
         break;
       case 'welcome':
@@ -281,13 +356,19 @@ export class MultiplayerManager {
         this.passcode = msg.passcode;
         this.difficulty = msg.difficulty;
         this.lastKnownMembers = msg.members;
-        this.cb.onStatus(`${msg.assignedSlot}P として参加しました！ホストの開始を待っています…`);
+        this.slotCatIds[this.mySlot] = this.myCatId;
+        if (this.hostConn?.open) {
+          this.sendToConn(this.hostConn, { type: 'guest_set_cat', catId: this.myCatId });
+        }
+        this.cb.onStatus(`${msg.assignedSlot}P として参加しました！キャラを選んで開始を待ってね`);
         this.cb.onLobbyUpdated({
           role: 'guest',
           mySlot: this.mySlot,
           passcode: this.passcode,
           difficulty: this.difficulty,
-          members: msg.members,
+          members: msg.members.map((m) =>
+            m.slot === this.mySlot ? { ...m, catId: this.myCatId } : m
+          ),
         });
         break;
       case 'lobby_state':
@@ -505,6 +586,7 @@ export class MultiplayerManager {
         if (!conn.open || now - last > 9000) {
           this.guestConns.delete(slot);
           this.guestLastSeenAt.delete(slot);
+          this.slotCatIds[slot] = DEFAULT_PLAYER_CAT_ID;
           try {
             conn.close();
           } catch {

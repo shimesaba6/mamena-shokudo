@@ -299,7 +299,7 @@ function pickPlayerTitle(ctx: {
   ) {
     return {
       titleName: 'まめな食堂の看板レジねこ',
-      titleReason: `3人の連携と気持ちいいレジ会計で、売上¥${metrics.totalSalesYen.toLocaleString()}をバッチリ記録！`,
+      titleReason: `みんなの連携と気持ちいいレジ会計で、売上¥${metrics.totalSalesYen.toLocaleString()}をバッチリ記録！`,
       chefComment: 'わしが調理に集中できたのはレジのみんなのおかげだにゃ〜💰',
     };
   }

@@ -1,6 +1,11 @@
 import './style.css';
 import { loadAllCatSprites } from './assets/spriteLoader';
 import { SoundEngine } from './audio/soundEngine';
+import {
+  DEFAULT_PLAYER_CAT_ID,
+  loadSavedPlayerCatId,
+  savePlayerCatId,
+} from './data/cats';
 import { DIFFICULTIES } from './data/difficulty';
 import { generateDailyMenu } from './data/menus';
 import { createEmptyMetrics } from './engine/evaluator';
@@ -36,6 +41,7 @@ async function bootstrap(): Promise<void> {
 
   let currentScreen: ScreenId = 'title';
   let selectedDifficulty: DifficultyKey = 'normal';
+  let selectedCatId: string = loadSavedPlayerCatId();
   let currentMenu: DailyMenu = generateDailyMenu();
   let userPaused = false;
 
@@ -214,6 +220,7 @@ async function bootstrap(): Promise<void> {
       sound.unlock();
       sound.play('get');
       sound.startBgm();
+      ui.closeCatPicker();
       currentMenu = menu;
       selectedDifficulty = difficulty;
       latestGuestNetState = null;
@@ -339,15 +346,44 @@ async function bootstrap(): Promise<void> {
 
   ui.setAssetStatus('島ねこ13匹をお迎え中…', false);
 
+  const handleSelectPlayerCat = (catId: string) => {
+    sound.unlock();
+    sound.play('catMeow');
+    selectedCatId = catId;
+    savePlayerCatId(catId);
+    ui.updateSelectedCatPreviews(catId);
+    if (net.isMultiplayer()) {
+      net.setLocalCat(catId);
+    }
+  };
+
   try {
     await loadAllCatSprites();
     renderer3D.initCharacterStands();
     ui.populateTitleCastPreview();
+    ui.initCatPicker(selectedCatId, handleSelectPlayerCat);
+    ui.setOnLobbySelfCardClick(() => {
+      sound.unlock();
+      sound.play('orderPop');
+      ui.openCatPicker(selectedCatId);
+    });
     ui.setAssetStatus('全13匹の島ねこ準備OK！いつでも開店できます🐾', true);
   } catch (err) {
     console.error(err);
     ui.setAssetStatus('一部画像の読み込みに失敗しました。再読み込みをお試しください。', true);
   }
+
+  document.getElementById('btn-open-cat-picker-title')?.addEventListener('click', () => {
+    sound.unlock();
+    sound.play('orderPop');
+    ui.openCatPicker(selectedCatId);
+  });
+
+  document.getElementById('btn-open-cat-picker-lobby')?.addEventListener('click', () => {
+    sound.unlock();
+    sound.play('orderPop');
+    ui.openCatPicker(selectedCatId);
+  });
 
   engine.setCallbacks(
     (msg) => ui.showToast(msg),
@@ -440,9 +476,9 @@ async function bootstrap(): Promise<void> {
     sound.unlock();
     sound.play('get');
     if (lobbyFlowMode === 'host') {
-      net.createRoom(passcodeSelection, selectedDifficulty);
+      net.createRoom(passcodeSelection, selectedDifficulty, selectedCatId);
     } else {
-      net.joinRoom(passcodeSelection);
+      net.joinRoom(passcodeSelection, selectedCatId);
     }
   });
 
@@ -524,11 +560,13 @@ async function bootstrap(): Promise<void> {
     }
 
     userPaused = false;
+    ui.closeCatPicker();
     ui.clearOrderTickets();
     ui.updateRegisterPanel(null, 1);
     ui.updateMenuBoard(currentMenu, selectedDifficulty);
     const activeSlots = net.getActiveSlots();
-    engine.startNewShift(selectedDifficulty, currentMenu, activeSlots);
+    const slotCatIds = net.role === 'host' ? net.getSlotCatIds() : { 1: selectedCatId };
+    engine.startNewShift(selectedDifficulty, currentMenu, activeSlots, slotCatIds);
     if (touchControls.isPortraitBlocked()) {
       engine.setPaused(true);
     }
@@ -544,7 +582,7 @@ async function bootstrap(): Promise<void> {
     requestAnimationFrame(syncStageSize);
     ui.showToast(
       activeSlots.length >= 3
-        ? '☀️ 3人特別営業スタート！レジ会計（地元500円／通常800円）もみんなで担当にゃ💰'
+        ? `☀️ ${activeSlots.length}人特別営業スタート！レジ会計（地元500円／通常800円）もみんなで担当にゃ💰`
         : activeSlots.length > 1
           ? `☀️ みんなで営業スタート！（${activeSlots.length}人協力・あなたは1P）`
           : '☀️ のれんを出しました！まめな食堂ランチ営業スタート♪'
@@ -685,6 +723,11 @@ async function bootstrap(): Promise<void> {
 
   // Keyboard controls (Solo, Host, AND Guest!)
   window.addEventListener('keydown', (e) => {
+    if (ui.isCatPickerOpen() && e.code === 'Escape') {
+      e.preventDefault();
+      ui.closeCatPicker();
+      return;
+    }
     if (currentScreen !== 'play') return;
 
     // Register panel keyboard shortcuts when local player has register open
@@ -797,6 +840,7 @@ async function bootstrap(): Promise<void> {
   const buildGuestSnapshot = (st: NetWorldSnapshot, localSlot: PlayerSlot): GameSnapshot => {
     const players: PlayerEntity[] = st.players.map((np) => ({
       slot: np.slot,
+      catId: np.catId || DEFAULT_PLAYER_CAT_ID,
       active: np.active,
       x: np.x,
       y: np.y,
@@ -819,6 +863,7 @@ async function bootstrap(): Promise<void> {
       players.find((p) => p.slot === localSlot) ??
       players[0] ?? {
         slot: localSlot,
+        catId: selectedCatId,
         active: true,
         x: 11,
         y: 23,
@@ -958,10 +1003,10 @@ async function bootstrap(): Promise<void> {
         const projected = renderer3D.render(dt, ts / 1000, snap, 1, false);
         overlay.render(projected, ts / 1000);
 
-        // Broadcast Host state to Guests at ~15Hz (lightweight for mobile Host, smooth 60fps Lerp on Guests)
+        // Broadcast Host state to Guests at ~19–20Hz (compact JSON + bufferedAmount backpressure, smooth 60fps Lerp on Guests)
         if (net.role === 'host') {
           netBroadcastAccum += dt;
-          if (netBroadcastAccum >= 0.066) {
+          if (netBroadcastAccum >= 0.052) {
             netBroadcastAccum = 0;
             net.broadcastWorldState(engine.buildNetSnapshot());
           }

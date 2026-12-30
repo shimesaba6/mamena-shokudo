@@ -54,7 +54,7 @@
           <!-- プレイモード切替（ひとりで遊ぶ / みんなで遊ぶ） -->
           <div class="mode-switch" role="tablist">
             <button id="tab-mode-solo" class="mode-tab mode-tab-active" type="button">🐱 ひとりで遊ぶ</button>
-            <button id="tab-mode-coop" class="mode-tab" type="button">🐱🐱🐱 みんなで遊ぶ（最大3人）</button>
+            <button id="tab-mode-coop" class="mode-tab" type="button">🐱 みんなで遊ぶ（最大4人）</button>
           </div>
 
           <!-- ひとり用パネル -->
@@ -90,14 +90,21 @@
             </div>
 
             <div class="title-actions">
+              <button id="btn-open-cat-picker-title" class="cat-picker-trigger" type="button" title="操作する猫を変更する">
+                <canvas id="title-selected-cat-canvas" width="44" height="44"></canvas>
+                <span class="cpt-text">
+                  <small>キャラ変更</small>
+                  <strong id="title-selected-cat-name">しろねこ</strong>
+                </span>
+              </button>
               <button id="btn-to-menu" class="btn-primary">本日のメニューを確認して開店する</button>
             </div>
           </div>
 
-          <!-- みんなで遊ぶ（最大3人）パネル -->
+          <!-- みんなで遊ぶ（最大4人）パネル -->
           <div id="panel-mode-coop" class="hidden">
             <p class="coop-intro">
-              3つの食材を「あいことば」にして、友達と最大3人で協力ホール接客！（1P赤・2P青・3P黄）
+              3つの食材を「あいことば」にして、友達と最大4人で協力ホール接客！（1P赤・2P青・3P黄・4P緑／3〜4人時はレジ会計も追加！）
             </p>
             <div class="coop-role-grid">
               <button id="btn-coop-host" class="coop-role-card" type="button">
@@ -164,18 +171,25 @@
             <div class="waiting-passcode-banner">
               <span class="wpb-label">あいことば</span>
               <div id="waiting-passcode-icons" class="wpb-icons"></div>
-              <span id="waiting-count-pill" class="wpb-count">参加中 1 / 3人</span>
+              <span id="waiting-count-pill" class="wpb-count">参加中 1 / 4人</span>
             </div>
 
             <div id="waiting-members-grid" class="waiting-members-grid">
-              <!-- 1P / 2P / 3P リアルタイムメンバー表示 -->
+              <!-- 1P / 2P / 3P / 4P リアルタイムメンバー表示 -->
             </div>
 
             <div id="waiting-register-rule-banner" class="waiting-register-banner hidden">
-              ✨ 3人営業特別ルール：レジ会計もみんなで担当しよう！（地元住民500円／通常800円）
+              ✨ 3〜4人営業特別ルール：レジ会計もみんなで担当しよう！（地元住民500円／通常800円）
             </div>
 
             <div class="waiting-diff-row" id="lobby-diff-row">
+              <button id="btn-open-cat-picker-lobby" class="cat-picker-trigger cat-picker-trigger-sm" type="button" title="自分のキャラクターを変更する">
+                <canvas id="lobby-selected-cat-canvas" width="38" height="38"></canvas>
+                <span class="cpt-text">
+                  <small>自分のキャラ変更</small>
+                  <strong id="lobby-selected-cat-name">しろねこ</strong>
+                </span>
+              </button>
               <span class="wd-label">難易度：</span>
               <div class="wd-pills" id="lobby-diff-pills">
                 <button class="wd-pill" data-lobby-diff="easy" type="button">🍊 簡単</button>
@@ -256,7 +270,7 @@
             </div>
 
             <div id="menu-register-rule-note" class="chalk-register-note hidden">
-              💰 3人営業特別ルール：料理長は調理に専念！レジ窓でお客さんのセリフを聞いて <strong>500円（地元住民）</strong>／<strong>800円（通常）</strong> をお会計してね
+              💰 3〜4人営業特別ルール：料理長は調理に専念！レジ窓でお客さんのセリフを聞いて <strong>500円（地元住民）</strong>／<strong>800円（通常）</strong> をお会計してね
             </div>
 
             <div class="chalk-actions" id="chalk-host-actions">
@@ -439,6 +453,21 @@
           </div>
         </div>
       </section>
+      <!-- キャラクター変更ポップアップ（全12種の島ねこ・1画面完結コンパクト設計） -->
+      <div id="cat-picker-modal" class="cat-picker-modal hidden" role="dialog" aria-label="キャラクター選択">
+        <div class="cat-picker-dialog">
+          <div class="cat-picker-head">
+            <div class="cat-picker-title-group">
+              <h3>🐾 キャラクターをえらぶ（全12種）</h3>
+              <span class="cat-picker-sub">選んだねこは次回プレイにも引き継がれます</span>
+            </div>
+            <button id="btn-close-cat-picker" class="reg-close-btn" type="button" aria-label="閉じる">✕ 閉じる</button>
+          </div>
+          <div id="cat-picker-grid" class="cat-picker-grid">
+            <!-- JSで全12種の島ねこカードを生成 -->
+          </div>
+        </div>
+      </div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

@@ -57,7 +57,8 @@ export interface InWorldBubble {
     | 'register'
     | 'p1'
     | 'p2'
-    | 'p3';
+    | 'p3'
+    | 'p4';
 }
 
 export interface InWorldProgress {
@@ -90,6 +91,7 @@ interface TableMiniatures {
 
 interface PlayerVisualEntry {
   stand: CatStandHandle;
+  catId: string;
   lastCarryKey: string;
   dustAccum: number;
   busyAccum: number;
@@ -406,16 +408,18 @@ export class ThreeGameRenderer {
       activeSlots.add(p.slot);
 
       let pv = this.playerVisuals.get(p.slot);
-      if (!pv || pv.isCoopColor !== isCoop) {
+      const desiredCatId = p.catId || 'player';
+      if (!pv || pv.isCoopColor !== isCoop || pv.catId !== desiredCatId) {
         if (pv) {
           this.scene.remove(pv.stand.root);
           disposeCatStand(pv.stand);
         }
         const ringColor = isCoop ? PLAYER_SLOT_COLORS[p.slot].ring : '#f5be49';
-        const stand = createCatStand('player', 1.38, true, ringColor);
+        const stand = createCatStand(desiredCatId, 1.38, true, ringColor);
         this.scene.add(stand.root);
         pv = {
           stand,
+          catId: desiredCatId,
           lastCarryKey: '',
           dustAccum: 0,
           busyAccum: 0,
@@ -927,14 +931,15 @@ export class ThreeGameRenderer {
       }
     };
 
-    // 0. Multiplayer 1P / 2P / 3P overhead player tags!
+    // 0. Multiplayer 1P / 2P / 3P / 4P overhead player tags!
     if (snap.players.length > 1) {
       for (const pl of snap.players) {
         if (!pl.active) continue;
         const pv = this.playerVisuals.get(pl.slot);
         const px = pv ? pv.smoothX : pl.x + 0.5;
         const pz = pv ? pv.smoothZ : pl.y + 0.5;
-        const tone = pl.slot === 1 ? 'p1' : pl.slot === 2 ? 'p2' : 'p3';
+        const tone =
+          pl.slot === 1 ? 'p1' : pl.slot === 2 ? 'p2' : pl.slot === 3 ? 'p3' : 'p4';
         const label = pl.slot === localSlot ? `${pl.slot}P（自分）` : `${pl.slot}P`;
         addTarget(`player-tag-${pl.slot}`, px, 1.85, pz, null, { text: label, tone });
       }

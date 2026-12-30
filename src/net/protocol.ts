@@ -23,10 +23,12 @@ export interface LobbyMember {
   connected: boolean;
   isHost: boolean;
   label: string;
+  catId: string;
 }
 
 export interface NetPlayerState {
   slot: PlayerSlot;
+  catId: string;
   active: boolean;
   x: number;
   y: number;
@@ -108,5 +110,6 @@ export type GuestToHostMsg =
   | { type: 'guest_click'; wx: number; wz: number }
   | { type: 'guest_register_pay'; amount: 500 | 800 }
   | { type: 'guest_register_close' }
+  | { type: 'guest_set_cat'; catId: string }
   | { type: 'guest_ping' }
   | { type: 'guest_bye' };

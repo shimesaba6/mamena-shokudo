@@ -1,4 +1,9 @@
-import { CUSTOMER_CATS, getCatById } from '../data/cats';
+import {
+  CUSTOMER_CATS,
+  DEFAULT_PLAYER_CAT_ID,
+  getCatById,
+  isPlayableCatId,
+} from '../data/cats';
 import {
   DIFFICULTIES,
   LAST_ORDER_REMAINING_SECONDS,
@@ -137,12 +142,13 @@ export class GameEngine {
   public startNewShift(
     difficultyKey: DifficultyKey,
     menu: DailyMenu,
-    activeSlots: PlayerSlot[] = [1]
+    activeSlots: PlayerSlot[] = [1],
+    slotCatIds: Partial<Record<PlayerSlot, string>> = {}
   ): void {
     const baseDiff = DIFFICULTIES[difficultyKey];
-    const pCount = Math.max(1, Math.min(3, activeSlots.length));
+    const pCount = Math.max(1, Math.min(4, activeSlots.length));
 
-    // Gently scale capacity & pacing for 2-3 co-op players (lively yet cozy!)
+    // Gently scale capacity & pacing for 2-4 co-op players (lively yet cozy!)
     if (pCount === 1) {
       this.difficulty = { ...baseDiff };
     } else if (pCount === 2) {
@@ -155,7 +161,7 @@ export class GameEngine {
         targetServedForA: Math.round(baseDiff.targetServedForA * 1.35),
         targetServedForB: Math.round(baseDiff.targetServedForB * 1.35),
       };
-    } else {
+    } else if (pCount === 3) {
       this.difficulty = {
         ...baseDiff,
         maxConcurrentGuests: Math.min(7, baseDiff.maxConcurrentGuests + 2),
@@ -164,6 +170,18 @@ export class GameEngine {
         targetServedForS: Math.round(baseDiff.targetServedForS * 1.65),
         targetServedForA: Math.round(baseDiff.targetServedForA * 1.65),
         targetServedForB: Math.round(baseDiff.targetServedForB * 1.65),
+      };
+    } else {
+      // 4 players: lively full-house rotation (6–7 concurrent tables) while staying cozy & fair
+      this.difficulty = {
+        ...baseDiff,
+        initialSpawnDelay: Math.min(baseDiff.initialSpawnDelay, 2.0),
+        maxConcurrentGuests: Math.min(7, Math.max(6, baseDiff.maxConcurrentGuests + 3)),
+        spawnIntervalMin: Math.max(5.5, Number((baseDiff.spawnIntervalMin * 0.56).toFixed(1))),
+        spawnIntervalMax: Math.max(9.5, Number((baseDiff.spawnIntervalMax * 0.56).toFixed(1))),
+        targetServedForS: Math.round(baseDiff.targetServedForS * 1.9),
+        targetServedForA: Math.round(baseDiff.targetServedForA * 1.9),
+        targetServedForB: Math.round(baseDiff.targetServedForB * 1.9),
       };
     }
 
@@ -187,8 +205,12 @@ export class GameEngine {
 
     this.players = activeSlots.map((slot) => {
       const sp = PLAYER_SPAWNS[slot];
+      const requestedCat = slotCatIds[slot];
+      const catId =
+        requestedCat && isPlayableCatId(requestedCat) ? requestedCat : DEFAULT_PLAYER_CAT_ID;
       return {
         slot,
+        catId,
         active: true,
         x: sp.x,
         y: sp.y,
@@ -221,7 +243,7 @@ export class GameEngine {
       animTime: 0,
       bubbleText:
         pCount >= 3
-          ? '3人営業にゃ！レジ会計もよろしく頼むにゃ💰'
+          ? `${pCount}人営業にゃ！レジ会計もよろしく頼むにゃ💰`
           : pCount > 1
             ? `みんなで頑張るにゃ！(${pCount}人)`
             : '今日もまめに頑張るにゃ！',
@@ -400,7 +422,7 @@ export class GameEngine {
     };
   }
 
-  /** Lightweight ~15Hz host-to-guest snapshot builder */
+  /** Lightweight ~18–20Hz host-to-guest snapshot builder (compact JSON optimized for up to 4 players!) */
   public buildNetSnapshot(): NetWorldSnapshot {
     const remainingSec = Math.max(0, SHIFT_DURATION_SECONDS - this.elapsedSec);
     const sounds = this.pendingNetSounds.splice(0, this.pendingNetSounds.length);
@@ -424,20 +446,26 @@ export class GameEngine {
         .filter((p) => p.active)
         .map((p) => ({
           slot: p.slot,
+          catId: p.catId,
           active: p.active,
-          x: Number(p.x.toFixed(3)),
-          y: Number(p.y.toFixed(3)),
+          x: Number(p.x.toFixed(2)),
+          y: Number(p.y.toFixed(2)),
           facing: p.facing,
           isMoving: p.isMoving,
           animTime: Number(p.animTime.toFixed(2)),
           carry: p.carry,
           memos: p.memos,
-          busyAction: p.busyAction,
+          busyAction: p.busyAction
+            ? {
+                ...p.busyAction,
+                progress: Number(p.busyAction.progress.toFixed(2)),
+              }
+            : null,
           activeHint: p.activeHint,
         })),
       chef: {
-        x: Number(this.chef.x.toFixed(3)),
-        y: Number(this.chef.y.toFixed(3)),
+        x: Number(this.chef.x.toFixed(2)),
+        y: Number(this.chef.y.toFixed(2)),
         facing: this.chef.facing,
         state: this.chef.state,
         animTime: Number(this.chef.animTime.toFixed(2)),
@@ -448,8 +476,8 @@ export class GameEngine {
         uid: c.uid,
         catId: c.catId,
         tableId: c.tableId,
-        x: Number(c.x.toFixed(3)),
-        y: Number(c.y.toFixed(3)),
+        x: Number(c.x.toFixed(2)),
+        y: Number(c.y.toFixed(2)),
         facing: c.facing,
         state: c.state,
         menuChoice: c.menuChoice,
@@ -461,9 +489,20 @@ export class GameEngine {
         registerLineId: c.registerLineId,
       })),
       tables: this.tables,
-      trays: this.trays,
-      chefOrders: this.chefOrders,
-      effects: this.effects,
+      trays: this.trays.map((tr) => ({
+        ...tr,
+        dressingProgress: Number(tr.dressingProgress.toFixed(2)),
+      })),
+      chefOrders: this.chefOrders.map((o) => ({
+        ...o,
+        cookProgress: Number(o.cookProgress.toFixed(2)),
+      })),
+      effects: this.effects.map((ef) => ({
+        ...ef,
+        x: Number(ef.x.toFixed(2)),
+        y: Number(ef.y.toFixed(2)),
+        life: Number(ef.life.toFixed(2)),
+      })),
       sounds,
       toast,
     };
@@ -684,8 +723,16 @@ export class GameEngine {
     const tableDef = TABLES.find((t) => t.id === chosenTableRt.tableId)!;
 
     const presentIds = new Set(this.customers.map((c) => c.catId));
+    const playerCatIds = new Set(this.players.filter((p) => p.active).map((p) => p.catId));
     const freshCats = CUSTOMER_CATS.filter((c) => !presentIds.has(c.id));
-    const pool = freshCats.length > 0 ? freshCats : CUSTOMER_CATS;
+    // Lower lookalike chance softly when non-player customer cats are available (still allows occasional lookalikes!)
+    const freshDistinct = freshCats.filter((c) => !playerCatIds.has(c.id));
+    const pool =
+      freshDistinct.length > 0 && Math.random() < 0.85
+        ? freshDistinct
+        : freshCats.length > 0
+          ? freshCats
+          : CUSTOMER_CATS;
     const cat = pool[Math.floor(Math.random() * pool.length)];
 
     const seatIndex =

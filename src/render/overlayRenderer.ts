@@ -226,6 +226,7 @@ export class OverlayRenderer {
       p1: { bg: '#ef5350', fg: '#ffffff', border: '#ffffff' },
       p2: { bg: '#3b82f6', fg: '#ffffff', border: '#ffffff' },
       p3: { bg: '#eab308', fg: '#3b2406', border: '#ffffff' },
+      p4: { bg: '#22c55e', fg: '#ffffff', border: '#ffffff' },
     };
 
     const st = palette[b.tone];

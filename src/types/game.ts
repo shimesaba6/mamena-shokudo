@@ -2,12 +2,13 @@ export type DifficultyKey = 'easy' | 'normal' | 'hard';
 
 export type ScreenId = 'title' | 'lobby' | 'menu' | 'play' | 'result';
 
-export type PlayerSlot = 1 | 2 | 3;
+export type PlayerSlot = 1 | 2 | 3 | 4;
 
 export const PLAYER_SLOT_COLORS: Record<PlayerSlot, { ring: string; badgeBg: string; label: string }> = {
   1: { ring: '#ef5350', badgeBg: '#d93d38', label: '1P' },
   2: { ring: '#3b82f6', badgeBg: '#2563eb', label: '2P' },
   3: { ring: '#facc15', badgeBg: '#ca8a04', label: '3P' },
+  4: { ring: '#22c55e', badgeBg: '#16a34a', label: '4P' },
 };
 
 export type MenuChoice = 'A' | 'B';
@@ -251,6 +252,7 @@ export interface ChefEntity {
 
 export interface PlayerEntity {
   slot: PlayerSlot;
+  catId: string;
   active: boolean;
   x: number;
   y: number;
