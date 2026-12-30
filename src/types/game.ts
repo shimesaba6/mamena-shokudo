@@ -306,6 +306,9 @@ export interface CategoryScore {
 export interface EvaluationResult {
   rank: 'S' | 'A' | 'B' | 'C';
   totalScore: number;
+  titleName: string;
+  titleReason: string;
+  chefComment: string;
   headline: string;
   goods: CategoryScore[];
   tips: CategoryScore[];

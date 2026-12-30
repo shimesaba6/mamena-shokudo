@@ -244,49 +244,46 @@
         </div>
       </section>
 
-      <!-- リザルト画面 -->
+      <!-- リザルト画面（PC・スマホ横画面共通：スクロール不要の1画面完結2カラム設計） -->
       <section id="screen-result" class="screen">
         <div class="result-card">
           <div class="result-effects" id="result-effects"></div>
-          <div class="result-header">
-            <div class="result-subtitle">本日のランチ営業おつかれさまでした！</div>
-            <h2 class="result-title">料理長からの営業リザルト</h2>
-          </div>
 
-          <div class="result-hero">
+          <!-- 左エリア：料理長イラスト＆短いひとこと吹き出し -->
+          <div class="result-left">
+            <div class="chef-speech-bubble" id="result-chef-comment">
+              おつかれさまにゃ！また一緒に頑張ろうにゃ♪
+            </div>
             <div class="result-chef-wrap">
               <canvas id="result-chef-canvas" width="240" height="200"></canvas>
               <div class="chef-name-plate">まめな食堂・料理長</div>
             </div>
-            <div class="result-rank-wrap">
-              <div class="rank-caption">本日の総合評価</div>
+          </div>
+
+          <!-- 右エリア：総合ランク・獲得称号・シンプル営業記録・アクションボタン -->
+          <div class="result-right">
+            <div class="result-rank-row">
               <div class="rank-seal" id="result-rank-seal">A</div>
-              <div class="rank-headline" id="result-rank-headline">心あたたまる素敵な接客だったにゃ！</div>
-              <div class="result-kpi-row">
-                <div class="kpi-pill"><span>来店数</span><strong id="res-arrived">0組</strong></div>
-                <div class="kpi-pill"><span>配膳数</span><strong id="res-served">0食</strong></div>
-                <div class="kpi-pill"><span>会計完了</span><strong id="res-checkout">0組</strong></div>
-                <div class="kpi-pill"><span>片付け完了</span><strong id="res-cleaned">0回</strong></div>
+              <div class="result-title-block">
+                <div class="result-title-kicker">本日の称号</div>
+                <div class="title-plaque" id="result-title-plaque">★ まめな食堂のエース ★</div>
               </div>
             </div>
-          </div>
 
-          <div class="result-feedback-grid">
-            <div class="feedback-box feedback-good">
-              <h3>🌟 特に上手にできた工程</h3>
-              <ul id="result-good-list"></ul>
+            <p class="result-title-reason" id="result-title-reason">
+              素早い段取りと温かい接客で、ランチタイムを見事に切り盛り！
+            </p>
+
+            <div class="result-kpi-strip">
+              <div class="kpi-compact"><span>🍽️ 提供</span><strong id="res-served">0食</strong></div>
+              <div class="kpi-compact"><span>💰 会計</span><strong id="res-checkout">0組</strong></div>
+              <div class="kpi-compact"><span>✨ スコア</span><strong id="res-score">0点</strong></div>
             </div>
-            <div class="feedback-box feedback-tip">
-              <h3>🌱 次はもう少し工夫できそうな工程</h3>
-              <ul id="result-tip-list"></ul>
+
+            <div class="result-actions">
+              <button id="btn-retry" class="btn-primary">もう一度遊ぶ</button>
+              <button id="btn-back-title" class="btn-secondary">タイトルへ戻る</button>
             </div>
-          </div>
-
-          <div class="result-metrics-strip" id="result-metrics-strip"></div>
-
-          <div class="result-actions">
-            <button id="btn-retry" class="btn-primary">もういちど営業する</button>
-            <button id="btn-back-title" class="btn-secondary">タイトルへ戻る</button>
           </div>
         </div>
       </section>

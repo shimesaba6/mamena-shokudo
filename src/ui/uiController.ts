@@ -465,50 +465,12 @@ export class UIController {
       if (el) el.textContent = txt;
     };
 
-    setText('result-rank-headline', result.headline);
-    setText('res-arrived', `${result.metrics.totalGuestsArrived}組`);
+    setText('result-chef-comment', `「${result.chefComment}」`);
+    setText('result-title-plaque', `★ ${result.titleName} ★`);
+    setText('result-title-reason', result.titleReason);
     setText('res-served', `${result.metrics.mealsServed}食`);
     setText('res-checkout', `${result.metrics.checkoutsCompleted}組`);
-    setText('res-cleaned', `${result.metrics.cleanupCyclesCompleted}回`);
-
-    const goodList = document.getElementById('result-good-list');
-    if (goodList) {
-      goodList.innerHTML = result.goods
-        .map(
-          (g) =>
-            `<li>
-              <div class="fb-title"><strong>${g.label}</strong><span class="fb-metric">${g.metricSummary}</span></div>
-              <p class="fb-quote">「${g.goodQuote}」</p>
-            </li>`
-        )
-        .join('');
-    }
-
-    const tipList = document.getElementById('result-tip-list');
-    if (tipList) {
-      tipList.innerHTML = result.tips
-        .map(
-          (t) =>
-            `<li>
-              <div class="fb-title"><strong>${t.label}</strong><span class="fb-metric">${t.metricSummary}</span></div>
-              <p class="fb-quote">「${t.tipQuote}」</p>
-            </li>`
-        )
-        .join('');
-    }
-
-    const strip = document.getElementById('result-metrics-strip');
-    if (strip) {
-      strip.innerHTML = result.allCategories
-        .map(
-          (c) =>
-            `<div class="metric-chip">
-              <div class="mc-label">${c.label}</div>
-              <div class="mc-val">${c.metricSummary}</div>
-            </div>`
-        )
-        .join('');
-    }
+    setText('res-score', `${result.totalScore}点`);
 
     const eff = document.getElementById('result-effects');
     if (eff) {

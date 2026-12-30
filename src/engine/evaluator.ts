@@ -205,13 +205,171 @@ export function evaluateShift(
     .sort((a, b) => a.score - b.score);
   const tips = sortedAsc.slice(0, 2);
 
+  // Pick the single best-fitting "称号 (Title)" + crisp 1-line reason + Chef speech bubble!
+  const { titleName, titleReason, chefComment } = pickPlayerTitle({
+    rank,
+    totalScore,
+    teaScore,
+    orderScore,
+    prepScore,
+    serveScore,
+    cleanupScore,
+    accuracyRatio,
+    distractionTotal,
+    metrics,
+  });
+
   return {
     rank,
     totalScore,
+    titleName,
+    titleReason,
+    chefComment,
     headline,
     goods,
     tips,
     allCategories: categories,
     metrics,
+  };
+}
+
+function pickPlayerTitle(ctx: {
+  rank: 'S' | 'A' | 'B' | 'C';
+  totalScore: number;
+  teaScore: number;
+  orderScore: number;
+  prepScore: number;
+  serveScore: number;
+  cleanupScore: number;
+  accuracyRatio: number;
+  distractionTotal: number;
+  metrics: GameMetrics;
+}): { titleName: string; titleReason: string; chefComment: string } {
+  const {
+    rank,
+    teaScore,
+    orderScore,
+    prepScore,
+    serveScore,
+    cleanupScore,
+    accuracyRatio,
+    distractionTotal,
+    metrics,
+  } = ctx;
+
+  // 1. Top S-Rank overall titles
+  if (rank === 'S' && distractionTotal === 0 && metrics.cleanupCyclesCompleted >= 2) {
+    return {
+      titleName: '伝説の看板ねこ',
+      titleReason: 'お茶出しから配膳・片付けまで、島ねこ全員を笑顔にした完璧な営業！',
+      chefComment: '大崎下島いちばんの名コンビだにゃ！本当にありがとうにゃ〜✨',
+    };
+  }
+  if (rank === 'S') {
+    return {
+      titleName: 'まめな食堂のエース',
+      titleReason: '素早い段取りと温かい接客で、ランチタイムを見事に切り盛り！',
+      chefComment: 'あんたがホールにいると安心だにゃ！最高の営業だったにゃ♪',
+    };
+  }
+
+  // 2. Standout specialty process titles (when a specific skill shone brightly!)
+  const allProcs: Array<{ key: 'tea' | 'order' | 'prep' | 'serve' | 'cleanup'; score: number; eligible: boolean }> = [
+    { key: 'tea', score: teaScore, eligible: metrics.teaTimes.length >= 2 },
+    { key: 'order', score: orderScore, eligible: metrics.orderRelayTimes.length >= 2 },
+    { key: 'prep', score: prepScore, eligible: metrics.prepCorrectSteps >= 3 },
+    { key: 'serve', score: serveScore, eligible: metrics.mealsServed >= 2 },
+    { key: 'cleanup', score: cleanupScore, eligible: metrics.cleanupCyclesCompleted >= 2 },
+  ];
+  const processScores = allProcs.filter((p) => p.eligible);
+
+  processScores.sort((a, b) => b.score - a.score);
+  const topProc = processScores[0];
+
+  if (topProc && topProc.score >= 84) {
+    switch (topProc.key) {
+      case 'tea':
+        return {
+          titleName: teaScore >= 93 ? 'お茶出しの達人' : 'ほかほか湯呑み名人',
+          titleReason: '着席してすぐの素早いお茶出しで、島ねこたちをほっこりおもてなし！',
+          chefComment: 'あたたかいお茶が早くて、お客さんも嬉しそうだったにゃ🍵',
+        };
+      case 'order':
+        return {
+          titleName: '聞き上手のホール係',
+          titleReason: '注文伺いから厨房への伝達がスムーズで、調理がテンポよく進みました！',
+          chefComment: '注文の伝え方がバッチリで、わしも気持ちよく焼けたにゃ！',
+        };
+      case 'prep':
+        if (metrics.dressingsCompleted >= 2 && accuracyRatio >= 0.95) {
+          return {
+            titleName: 'ドレッシングの魔術師',
+            titleReason: 'サラダの仕上げと副菜・スープの盛り付けが正確で美しい手際でした！',
+            chefComment: 'サラダもスープも手際がピカ一！まさにまめな段取りだにゃ✨',
+          };
+        }
+        return {
+          titleName: '段取り名人のねこ',
+          titleReason: '冷蔵庫の副菜とスープ鍋の準備を手際よくまとめてこなしました！',
+          chefComment: '調理台のおぼん準備が丁寧で、とっても助かったにゃ〜！',
+        };
+      case 'cleanup':
+        return {
+          titleName: 'ピカピカ皿洗いマスター',
+          titleReason: '食べ終わった食器の回収から洗い場・戸棚への収納まで完璧な効率！',
+          chefComment: 'お皿がどんどんピカピカに戻ってきて気持ちよかったにゃ🫧',
+        };
+      case 'serve':
+        return {
+          titleName: 'おぼん運びの達人',
+          titleReason: '完成した定食をアツアツのうちに素早く客席へ届けました！',
+          chefComment: 'できたてのランチをサッと運んでくれて最高だったにゃ🍽️',
+        };
+    }
+  }
+
+  // 3. Solid A-rank all-rounder
+  if (rank === 'A') {
+    return {
+      titleName: '大崎下島の人気店員',
+      titleReason: 'どの工程もバランスよくこなす、頼もしいホール係ぶりでした！',
+      chefComment: 'とっても温かくて心地いいランチ営業だったにゃ〜♪',
+    };
+  }
+
+  // 4. Warm / humorous cat-life & apprentice titles
+  if (distractionTotal >= 4) {
+    return {
+      titleName: 'お昼寝見守り隊長',
+      titleReason: `ぐうぐう寝たり遊んだりする島ねこ（${distractionTotal}回）を優しく見守りました！`,
+      chefComment: '居心地がよすぎて猫たちもくつろぎ放題だったにゃ〜💤',
+    };
+  }
+  if (distractionTotal >= 2 && metrics.mealsServed >= 1) {
+    return {
+      titleName: 'のんびり癒やし係',
+      titleReason: 'マイペースな島ねこたちに声をかけながら、ほのぼの接客しました！',
+      chefComment: 'お店の空気がぽかぽかで癒やされたにゃ。また一緒に頑張ろうにゃ♪',
+    };
+  }
+  if (metrics.mealsServed >= 1 && metrics.cleanupCyclesCompleted === 0) {
+    return {
+      titleName: '食器洗い見習い',
+      titleReason: '配膳はバッチリ！次は食後のお皿を洗い場→食器戸棚へ戻してみよう！',
+      chefComment: 'お料理を届けられたにゃ！次は片付けも一緒に挑戦するにゃよ🫧',
+    };
+  }
+  if (metrics.mealsServed === 0) {
+    return {
+      titleName: 'まめな食堂の見習いねこ',
+      titleReason: 'まずはお茶出し→注文→おぼん準備の1食お届けを目指してみよう！',
+      chefComment: '最初はのんびりで大丈夫にゃよ！少しずつコツを掴もうにゃ🍵',
+    };
+  }
+
+  return {
+    titleName: 'マイペースな島ねこ',
+    titleReason: '大崎下島のゆったりした島時間のように、マイペースに営業を楽しみました！',
+    chefComment: 'おつかれさまにゃ！次はもっと手際よく回せるようになるにゃよ🍊',
   };
 }
