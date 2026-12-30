@@ -32,6 +32,7 @@ export interface DioramaHandles {
   raycastFloor: THREE.Mesh;
   stationHighlightMeshes: Map<string, THREE.Mesh[]>;
   tableHighlightMeshes: Map<number, THREE.Mesh[]>;
+  soupPotLiquid: THREE.Mesh;
   stoveBurnerGlow: THREE.Mesh;
   stoveSkillet: THREE.Group;
   pendantLights: THREE.PointLight[];
@@ -331,6 +332,7 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
   }
 
   // ---- 4. Interactive Kitchen & Hall Stations ----
+  let soupPotLiquid!: THREE.Mesh;
   let stoveBurnerGlow!: THREE.Mesh;
   let stoveSkillet!: THREE.Group;
 
@@ -469,34 +471,99 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
       }
 
       case 'soup_station': {
-        const counter = new THREE.Mesh(
-          new THREE.BoxGeometry(st.w - 0.06, 0.86, st.h - 0.06),
+        // Seamless north end of the upper center stainless prep counter + big 3D Soup Stockpot!
+        const top = new THREE.Mesh(
+          new THREE.BoxGeometry(st.w - 0.06, 0.12, st.h - 0.04),
           stainlessMat
         );
-        counter.position.set(cx, 0.43, cz);
-        counter.castShadow = true;
-        counter.receiveShadow = true;
-        root.add(counter);
-        meshes.push(counter);
+        top.position.set(cx, 0.86, cz);
+        top.castShadow = true;
+        top.receiveShadow = true;
+        root.add(top);
+        meshes.push(top);
 
-        // 3 Rice Cookers / Soup Warmers (炊飯ジャー3つ)
-        for (let i = 0; i < 3; i++) {
-          const potZ = st.y + 0.5 + i * 0.98;
-          const potBody = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.32, 0.34, 0.34, 16),
-            new THREE.MeshStandardMaterial({ color: i === 1 ? '#f4ebd9' : '#e6e8ea', roughness: 0.35 })
-          );
-          potBody.position.set(cx, 1.03, potZ);
-          potBody.castShadow = true;
-          root.add(potBody);
+        const shelf = new THREE.Mesh(
+          new THREE.BoxGeometry(st.w - 0.16, 0.06, st.h - 0.14),
+          stainlessMat
+        );
+        shelf.position.set(cx, 0.28, cz);
+        shelf.receiveShadow = true;
+        root.add(shelf);
 
-          const lid = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.28, 0.32, 0.08, 16),
-            new THREE.MeshStandardMaterial({ color: i === 1 ? '#d98c36' : '#58626b', roughness: 0.3 })
-          );
-          lid.position.set(cx, 1.24, potZ);
-          root.add(lid);
+        for (const sx of [-1, 1]) {
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.84, 8), stainlessMat);
+          leg.position.set(cx + sx * (st.w / 2 - 0.14), 0.42, cz - 0.34);
+          leg.castShadow = true;
+          root.add(leg);
         }
+
+        // Commercial Soup Stockpot (寸胴鍋・取っ手・スープ面・お玉付き)
+        const potMat = new THREE.MeshStandardMaterial({
+          color: '#dce4e8',
+          metalness: 0.68,
+          roughness: 0.26,
+        });
+        const potBody = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.34, 0.44, 20), potMat);
+        potBody.position.set(cx, 1.14, cz);
+        potBody.castShadow = true;
+        potBody.receiveShadow = true;
+        root.add(potBody);
+        meshes.push(potBody);
+
+        // Rim & curved side handles
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.028, 8, 22), potMat);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.set(cx, 1.36, cz);
+        root.add(rim);
+
+        const handleMat = new THREE.MeshStandardMaterial({ color: '#454d54', metalness: 0.5, roughness: 0.4 });
+        for (const side of [-1, 1]) {
+          const h = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.02, 8, 12, Math.PI), handleMat);
+          h.position.set(cx + side * 0.37, 1.24, cz);
+          h.rotation.z = side * (-Math.PI / 2);
+          root.add(h);
+        }
+
+        // Rich visible soup liquid surface (updated dynamically to today's daily soup color!)
+        soupPotLiquid = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.33, 0.33, 0.03, 20),
+          new THREE.MeshStandardMaterial({
+            color: '#e8b85f',
+            emissive: '#6e4610',
+            emissiveIntensity: 0.18,
+            roughness: 0.22,
+          })
+        );
+        soupPotLiquid.position.set(cx, 1.33, cz);
+        root.add(soupPotLiquid);
+
+        // Ladle sticking warmly out of the soup pot
+        const ladleStem = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.022, 0.022, 0.46, 8),
+          new THREE.MeshStandardMaterial({ color: '#a8703b', roughness: 0.65 })
+        );
+        ladleStem.position.set(cx + 0.16, 1.46, cz - 0.05);
+        ladleStem.rotation.z = -0.52;
+        ladleStem.castShadow = true;
+        root.add(ladleStem);
+
+        // Slightly tilted resting lid sitting beside the pot
+        const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.31, 0.04, 18), potMat);
+        lid.position.set(cx - 0.56, 0.94, cz);
+        lid.castShadow = true;
+        root.add(lid);
+        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), handleMat);
+        knob.position.set(cx - 0.56, 0.99, cz);
+        root.add(knob);
+
+        // Crisp front plate "スープ鍋" on north edge
+        const sign = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.95, 0.28),
+          new THREE.MeshBasicMaterial({ map: createSignTexture('スープ鍋', '#fff4df', '#8f4c12') })
+        );
+        sign.position.set(cx, 0.68, st.y + 0.03);
+        sign.rotation.y = Math.PI;
+        root.add(sign);
         break;
       }
 
@@ -743,6 +810,44 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
         break;
       }
 
+      case 'rice_cookers': {
+        // Purely decorative east counter with 3 commercial rice cookers (業務用炊飯ジャー3台・機能なし)
+        const counter = new THREE.Mesh(
+          new THREE.BoxGeometry(d.w - 0.06, 0.86, d.h - 0.06),
+          stainlessMat
+        );
+        counter.position.set(cx, 0.43, cz);
+        counter.castShadow = true;
+        counter.receiveShadow = true;
+        root.add(counter);
+
+        const bodyMat = new THREE.MeshStandardMaterial({ color: '#ece9e1', roughness: 0.35, metalness: 0.2 });
+        const lidMat = new THREE.MeshStandardMaterial({ color: '#4d555c', roughness: 0.38, metalness: 0.35 });
+        const ledMat = new THREE.MeshBasicMaterial({ color: '#64d977' });
+
+        for (let i = 0; i < 3; i++) {
+          const rz = d.y + 0.5 + i * 0.98;
+          const cooker = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.33, 0.34, 16), bodyMat);
+          cooker.position.set(cx, 1.03, rz);
+          cooker.castShadow = true;
+          root.add(cooker);
+
+          const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.31, 0.08, 16), lidMat);
+          lid.position.set(cx, 1.24, rz);
+          root.add(lid);
+
+          const handle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.2), lidMat);
+          handle.position.set(cx - 0.14, 1.3, rz);
+          root.add(handle);
+
+          // Tiny keep-warm indicator LED facing west into kitchen
+          const led = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.06), ledMat);
+          led.position.set(cx - 0.32, 1.02, rz);
+          root.add(led);
+        }
+        break;
+      }
+
       case 'stainless_cabinet':
       case 'coffee_gear': {
         const c = new THREE.Mesh(new THREE.BoxGeometry(d.w - 0.08, 0.9, d.h - 0.08), stainlessMat);
@@ -869,6 +974,7 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
     raycastFloor,
     stationHighlightMeshes,
     tableHighlightMeshes,
+    soupPotLiquid,
     stoveBurnerGlow,
     stoveSkillet,
     pendantLights,

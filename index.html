@@ -7,6 +7,12 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="まめな食堂" />
+    <meta name="theme-color" content="#6e462a" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./assets/characters/player.png" />
     <title>まめな食堂 〜大崎下島の島ねこ接客日和〜</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -29,6 +35,7 @@
       <!-- タイトル画面 -->
       <section id="screen-title" class="screen screen-active">
         <div class="title-card">
+          <button id="btn-fullscreen-title" class="title-fs-btn" type="button" title="全画面表示の切り替え">⛶ 全画面</button>
           <div class="title-badge">広島県・大崎下島 古民家3Dジオラマ接客シミュレーション</div>
           <h1 class="title-logo">まめな食堂</h1>
           <p class="title-subtitle">〜島ねこたちと過ごす、ほのぼのランチの5分間〜</p>
@@ -76,6 +83,9 @@
             <button id="btn-to-menu" class="btn-primary">本日のメニューを確認して開店する</button>
           </div>
           <p id="asset-loading-status" class="loading-status">島ねこたちをお迎え中…</p>
+          <p id="ios-pwa-hint" class="ios-pwa-hint hidden">
+            📱 iPhoneは共有ボタン →「ホーム画面に追加」で全画面になります
+          </p>
         </div>
       </section>
 
@@ -124,7 +134,7 @@
 
             <div class="chalk-soup-bar">
               <span class="soup-icon">🍲</span>
-              <span class="soup-label">本日のスープ（共通・炊飯ジャー横）：</span>
+              <span class="soup-label">本日のスープ（共通・上側調理台のスープ鍋）：</span>
               <strong id="menu-soup-name">-</strong>
             </div>
 
@@ -182,6 +192,7 @@
             <div class="hud-icon-group">
               <button id="btn-peek-menu" class="hud-circle-btn" title="本日のメニューを見る">📋</button>
               <button id="btn-toggle-bgm" class="hud-circle-btn" title="BGM・効果音 オン／オフ">🔊</button>
+              <button id="btn-fullscreen-play" class="hud-circle-btn" title="全画面表示の切り替え">⛶</button>
               <button id="btn-pause" class="hud-circle-btn" title="一時停止">⏸</button>
             </div>
           </div>

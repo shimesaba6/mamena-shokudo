@@ -41,6 +41,7 @@ export interface DecorRect {
     | 'old_chairs'
     | 'stainless_cabinet'
     | 'coffee_gear'
+    | 'rice_cookers'
     | 'stove_heater'
     | 'toilet_room'
     | 'staff_room'
@@ -253,13 +254,14 @@ export const TABLES: TableDef[] = [
   },
 ];
 
-// 7 tray slots across the two center stainless prep counters (4 upper + 3 lower)
+// 7 tray slots across the two center stainless prep counters (5 upper on y=9..13 + 2 lower on y=16..18)
+// Note: North end of upper counter (x=16..17, y=8) is dedicated to the 3D Soup Pot!
 export const TRAY_SLOTS: TraySlotDef[] = [
-  { slotId: 0, x: 16, y: 8, interactTiles: [{ x: 15, y: 8 }, { x: 18, y: 8 }, { x: 16, y: 7 }] },
-  { slotId: 1, x: 16, y: 10, interactTiles: [{ x: 15, y: 10 }, { x: 18, y: 10 }, { x: 15, y: 9 }] },
-  { slotId: 2, x: 16, y: 12, interactTiles: [{ x: 15, y: 12 }, { x: 18, y: 12 }, { x: 15, y: 11 }] },
-  { slotId: 3, x: 17, y: 9, interactTiles: [{ x: 18, y: 9 }, { x: 15, y: 9 }, { x: 18, y: 8 }] },
-  { slotId: 4, x: 17, y: 11, interactTiles: [{ x: 18, y: 11 }, { x: 15, y: 11 }, { x: 18, y: 12 }] },
+  { slotId: 0, x: 16, y: 9, interactTiles: [{ x: 15, y: 9 }, { x: 18, y: 9 }, { x: 15, y: 10 }] },
+  { slotId: 1, x: 16, y: 11, interactTiles: [{ x: 15, y: 11 }, { x: 18, y: 11 }, { x: 15, y: 10 }] },
+  { slotId: 2, x: 16, y: 13, interactTiles: [{ x: 15, y: 13 }, { x: 18, y: 13 }, { x: 16, y: 14 }] },
+  { slotId: 3, x: 17, y: 10, interactTiles: [{ x: 18, y: 10 }, { x: 15, y: 10 }, { x: 18, y: 9 }] },
+  { slotId: 4, x: 17, y: 12, interactTiles: [{ x: 18, y: 12 }, { x: 15, y: 12 }, { x: 18, y: 13 }] },
   { slotId: 5, x: 16, y: 16, interactTiles: [{ x: 15, y: 16 }, { x: 18, y: 16 }, { x: 16, y: 15 }] },
   { slotId: 6, x: 16, y: 18, interactTiles: [{ x: 15, y: 18 }, { x: 18, y: 18 }, { x: 16, y: 19 }] },
 ];
@@ -347,32 +349,48 @@ export const STATIONS: StationDef[] = [
     ],
   },
 
-  // Center Stainless Prep Counters (2 islands)
+  // Soup Pot Station placed on the north end of the upper center stainless prep counter!
+  {
+    id: 'soup_station',
+    type: 'soup_station',
+    label: 'スープ鍋（上側調理台）',
+    subLabel: 'スープをよそう',
+    x: 16,
+    y: 8,
+    w: 2,
+    h: 1,
+    interactTiles: [
+      { x: 16, y: 7 },
+      { x: 17, y: 7 },
+      { x: 15, y: 8 },
+      { x: 18, y: 8 },
+    ],
+  },
+
+  // Center Stainless Prep Counters (2 islands — upper trays occupy y=9..13 below the soup pot)
   {
     id: 'prep_upper',
     type: 'prep_counter',
     label: 'ステンレス調理台（北）',
     subLabel: 'おぼん・盛付け',
     x: 16,
-    y: 8,
+    y: 9,
     w: 2,
-    h: 6,
+    h: 5,
     traySlotIds: [0, 1, 2, 3, 4],
     interactTiles: [
-      { x: 15, y: 8 },
       { x: 15, y: 9 },
       { x: 15, y: 10 },
       { x: 15, y: 11 },
       { x: 15, y: 12 },
       { x: 15, y: 13 },
-      { x: 18, y: 8 },
       { x: 18, y: 9 },
       { x: 18, y: 10 },
       { x: 18, y: 11 },
       { x: 18, y: 12 },
       { x: 18, y: 13 },
-      { x: 16, y: 7 },
-      { x: 17, y: 7 },
+      { x: 16, y: 14 },
+      { x: 17, y: 14 },
     ],
   },
   {
@@ -394,23 +412,6 @@ export const STATIONS: StationDef[] = [
       { x: 18, y: 18 },
       { x: 16, y: 15 },
       { x: 17, y: 15 },
-    ],
-  },
-
-  // East Prep Counter with 3 Rice Cookers & Soup Pot
-  {
-    id: 'soup_station',
-    type: 'soup_station',
-    label: '炊飯ジャー3つ・スープ鍋',
-    subLabel: 'スープをよそう',
-    x: 20,
-    y: 8,
-    w: 1,
-    h: 3,
-    interactTiles: [
-      { x: 19, y: 8 },
-      { x: 19, y: 9 },
-      { x: 19, y: 10 },
     ],
   },
 
@@ -538,6 +539,9 @@ export const DECOR_RECTS: DecorRect[] = [
   // Kominka nostalgic props (from interior photos!)
   { x: 1, y: 7, w: 1, h: 1, kind: 'stove_heater', label: 'ストーブ', solid: true },
   { x: 1, y: 23, w: 1, h: 1, kind: 'mikan_stand', label: '島みかん', solid: true },
+
+  // East kitchen decorative commercial rice cookers (3 units, pure background decoration!)
+  { x: 20, y: 8, w: 1, h: 3, kind: 'rice_cookers', label: '炊飯ジャー3台', solid: true },
 
   // West kitchen lower cabinets
   { x: 13, y: 16, w: 1, h: 2, kind: 'stainless_cabinet', label: 'ステンレス戸棚', solid: true },

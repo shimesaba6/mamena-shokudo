@@ -1,0 +1,19 @@
+{
+  "name": "まめな食堂 〜大崎下島の島ねこ接客日和〜",
+  "short_name": "まめな食堂",
+  "description": "広島県・大崎下島の古民家食堂を舞台にした、島ねこたちの3Dジオラマ接客シミュレーションゲーム",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#3d2c1e",
+  "theme_color": "#6e462a",
+  "icons": [
+    {
+      "src": "./assets/characters/player.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

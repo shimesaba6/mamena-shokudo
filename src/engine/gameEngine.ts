@@ -695,10 +695,12 @@ export class GameEngine {
       }
 
       case 'soup_station': {
+        const sx = st.x + st.w / 2;
+        const sy = st.y + st.h / 2;
         if (p.carry.kind === 'soup') {
           p.carry = { kind: 'empty' };
           this.sound.play('soupLadle');
-          this.spawnEffect(st.x, st.y + 1, 'スープを戻したよ', '#8a6c4e');
+          this.spawnEffect(sx, sy, 'スープを戻したよ', '#8a6c4e');
         } else if (p.carry.kind === 'empty') {
           this.sound.play('soupLadle');
           p.busyAction = {
@@ -706,8 +708,8 @@ export class GameEngine {
             targetId: st.id,
             progress: 0,
             duration: 0.4,
-            x: st.x,
-            y: st.y + 1,
+            x: sx,
+            y: sy,
           };
         } else {
           this.sound.play('errorSoft');

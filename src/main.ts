@@ -34,6 +34,125 @@ async function bootstrap(): Promise<void> {
     renderer3D.setTouchControlsActive(touchControls.isTouchActive());
   };
 
+  // ---- Cross-browser Fullscreen API + Landscape Orientation Lock + iOS PWA Hint ----
+  type FsDoc = Document & {
+    webkitFullscreenElement?: Element | null;
+    msFullscreenElement?: Element | null;
+    webkitExitFullscreen?: () => Promise<void> | void;
+    msExitFullscreen?: () => Promise<void> | void;
+  };
+  type FsEl = HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+    msRequestFullscreen?: () => Promise<void> | void;
+  };
+
+  const fsDoc = document as FsDoc;
+  const fsRoot = document.documentElement as FsEl;
+
+  const isFullscreenActive = (): boolean =>
+    Boolean(
+      fsDoc.fullscreenElement || fsDoc.webkitFullscreenElement || fsDoc.msFullscreenElement
+    );
+
+  const supportsFullscreenApi = (): boolean =>
+    Boolean(
+      fsRoot.requestFullscreen || fsRoot.webkitRequestFullscreen || fsRoot.msRequestFullscreen
+    );
+
+  const isStandalonePwa = (): boolean =>
+    window.matchMedia?.('(display-mode: fullscreen)').matches ||
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    Boolean((navigator as unknown as { standalone?: boolean }).standalone);
+
+  const enterFullscreen = async (): Promise<void> => {
+    if (isFullscreenActive() || !supportsFullscreenApi()) return;
+    try {
+      if (fsRoot.requestFullscreen) {
+        await fsRoot.requestFullscreen();
+      } else if (fsRoot.webkitRequestFullscreen) {
+        await fsRoot.webkitRequestFullscreen();
+      } else if (fsRoot.msRequestFullscreen) {
+        await fsRoot.msRequestFullscreen();
+      }
+      try {
+        const ori = screen.orientation as ScreenOrientation & {
+          lock?: (orientation: string) => Promise<void>;
+        };
+        await ori?.lock?.('landscape');
+      } catch {
+        // Orientation lock unsupported on this browser/device — safely ignored
+      }
+    } catch {
+      // Fullscreen rejected or unsupported — safely ignored
+    }
+  };
+
+  const exitFullscreen = async (): Promise<void> => {
+    if (!isFullscreenActive()) return;
+    try {
+      if (fsDoc.exitFullscreen) {
+        await fsDoc.exitFullscreen();
+      } else if (fsDoc.webkitExitFullscreen) {
+        await fsDoc.webkitExitFullscreen();
+      } else if (fsDoc.msExitFullscreen) {
+        await fsDoc.msExitFullscreen();
+      }
+    } catch {
+      // Safely ignored
+    }
+  };
+
+  const titleFsBtn = document.getElementById('btn-fullscreen-title') as HTMLButtonElement | null;
+  const playFsBtn = document.getElementById('btn-fullscreen-play') as HTMLButtonElement | null;
+  const iosPwaHint = document.getElementById('ios-pwa-hint');
+
+  const updateFullscreenUi = () => {
+    const active = isFullscreenActive();
+    const supported = supportsFullscreenApi();
+    if (titleFsBtn) {
+      titleFsBtn.classList.toggle('hidden', !supported || isStandalonePwa());
+      titleFsBtn.textContent = active ? '✕ 全画面解除' : '⛶ 全画面';
+    }
+    if (playFsBtn) {
+      playFsBtn.classList.toggle('hidden', !supported || isStandalonePwa());
+      playFsBtn.textContent = active ? '🗗' : '⛶';
+      playFsBtn.title = active ? '全画面を解除' : '全画面表示にする';
+    }
+
+    // Show subtle 1-line iOS Safari PWA hint ONLY on iOS Safari when NOT already fullscreen/standalone
+    if (iosPwaHint) {
+      const ua = navigator.userAgent || '';
+      const isIos =
+        /iPhone|iPad|iPod/i.test(ua) ||
+        (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1);
+      const showIosHint = isIos && !isStandalonePwa() && !supported;
+      iosPwaHint.classList.toggle('hidden', !showIosHint);
+    }
+  };
+
+  const toggleFullscreen = () => {
+    sound.unlock();
+    if (isFullscreenActive()) {
+      void exitFullscreen();
+    } else {
+      void enterFullscreen();
+    }
+  };
+
+  titleFsBtn?.addEventListener('click', toggleFullscreen);
+  playFsBtn?.addEventListener('click', toggleFullscreen);
+
+  const handleFullscreenChange = () => {
+    updateFullscreenUi();
+    if (currentScreen === 'play') {
+      requestAnimationFrame(syncStageSize);
+      window.setTimeout(syncStageSize, 120);
+    }
+  };
+  document.addEventListener('fullscreenchange', handleFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+  updateFullscreenUi();
+
   const touchControls = new TouchControls({
     onMove: (x, y) => {
       if (currentScreen === 'play' && !engine.paused && !engine.finished) {
@@ -125,7 +244,13 @@ async function bootstrap(): Promise<void> {
     sound.play('get');
     sound.startBgm();
 
+    // On mobile touch browsers that support Fullscreen API, automatically request fullscreen on start tap!
+    if (touchControls.isTouchActive() && supportsFullscreenApi() && !isFullscreenActive()) {
+      void enterFullscreen();
+    }
+
     userPaused = false;
+    ui.clearOrderTickets();
     ui.updateMenuBoard(currentMenu, selectedDifficulty);
     engine.startNewShift(selectedDifficulty, currentMenu);
     if (touchControls.isPortraitBlocked()) {
@@ -258,6 +383,11 @@ async function bootstrap(): Promise<void> {
   });
   ro.observe(stage);
 
+  window.addEventListener('resize', () => {
+    if (currentScreen === 'play') {
+      syncStageSize();
+    }
+  });
   window.addEventListener('orientationchange', () => {
     if (currentScreen === 'play') {
       window.setTimeout(syncStageSize, 100);

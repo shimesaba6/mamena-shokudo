@@ -562,6 +562,11 @@ export class ThreeGameRenderer {
       }
     }
 
+    // Update 3D soup pot liquid color on north end of upper prep counter!
+    (this.diorama.soupPotLiquid.material as THREE.MeshStandardMaterial).color.set(
+      snap.menu.soupColor
+    );
+
     // Stove cooking animation + soup pot steam!
     const cookingOrder = snap.chefOrders.find((o) => o.status === 'cooking');
     this.diorama.stoveBurnerGlow.visible = Boolean(cookingOrder);
@@ -577,11 +582,15 @@ export class ThreeGameRenderer {
         if (Math.random() < 0.45) {
           this.particles.emitSparkle(20.5, 1.1, 16.0, '#ffae3b');
         }
+        // Subtle steam from the soup pot on upper prep counter too
+        if (Math.random() < 0.4) {
+          this.particles.emitSteam(17.0, 1.4, 8.5);
+        }
       }
-    } else if (this.steamAccum >= 0.55) {
+    } else if (this.steamAccum >= 0.5) {
       this.steamAccum = 0;
-      // Gentle cozy soup pot steam on east counter!
-      this.particles.emitSteam(20.5, 1.32, 9.5);
+      // Gentle cozy soup pot steam on north end of upper prep counter (x=16..17, y=8)
+      this.particles.emitSteam(17.0, 1.4, 8.5);
     }
   }
 

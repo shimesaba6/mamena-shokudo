@@ -1,8 +1,8 @@
 /**
  * Web Audio API サウンドエンジン（実音声ファイル bgm.mp3 / get.mp3 ＋ 補助プロシージャルSE）
- * - bgm.mp3 : 営業中に音量 0.22 でループ再生
- * - get.mp3 : お茶出し・注文受付・厨房伝達・配膳・盛り付け完了・食器収納時に音量 0.70 で多重再生
- * - iOS / Android モバイルブラウザの音声ロック解除（ユーザー操作時の同期 resume + 無音バッファ再生）に対応
+ * - bgm.mp3 : 営業中に音量 0.32 でループ再生
+ * - get.mp3 : お茶出し・注文受付・厨房伝達・配膳・盛り付け完了・食器収納時に音量 0.30 で多重再生
+ * - BGM・get.mp3・その他プロシージャルSEの聴感音量を均一にバランス調整
  */
 
 export type SoundEffectKey =
@@ -29,8 +29,9 @@ export type SoundEffectKey =
   | 'errorSoft'
   | 'resultFanfare';
 
-const BGM_VOLUME = 0.22;
-const GET_SE_VOLUME = 0.7;
+const BGM_VOLUME = 0.32;
+const GET_SE_VOLUME = 0.3;
+const PROC_SE_SCALE = 0.52;
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -299,7 +300,7 @@ export class SoundEngine {
     const overrideUrl = this.audioOverrides.get(key);
     if (overrideUrl) {
       const el = new Audio(overrideUrl);
-      el.volume = 0.65;
+      el.volume = GET_SE_VOLUME;
       el.play().catch(() => {});
       return;
     }
@@ -412,7 +413,7 @@ export class SoundEngine {
       osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
     }
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(volume, now + attack);
+    gain.gain.linearRampToValueAtTime(volume * PROC_SE_SCALE, now + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc.connect(gain);
     gain.connect(this.ctx.destination);
@@ -428,7 +429,7 @@ export class SoundEngine {
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(freq, now);
     osc.frequency.exponentialRampToValueAtTime(65, now + duration);
-    gain.gain.setValueAtTime(volume, now);
+    gain.gain.setValueAtTime(volume * PROC_SE_SCALE, now);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc.connect(gain);
     gain.connect(this.ctx.destination);
@@ -457,7 +458,7 @@ export class SoundEngine {
     const gain = this.ctx.createGain();
     const now = this.ctx.currentTime;
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(volume, now + 0.02);
+    gain.gain.linearRampToValueAtTime(volume * PROC_SE_SCALE, now + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     src.connect(filter);

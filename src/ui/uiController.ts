@@ -11,10 +11,40 @@ import type {
   ScreenId,
 } from '../types/game';
 
+interface TicketDom {
+  root: HTMLDivElement;
+  seatEl: HTMLSpanElement;
+  choiceEl: HTMLSpanElement;
+  tagEl: HTMLSpanElement;
+  sideEl: HTMLSpanElement;
+  soupEl: HTMLSpanElement;
+  mainEl: HTMLSpanElement;
+  cookBarEl: HTMLDivElement;
+  cookFillEl: HTMLDivElement;
+}
+
+interface TicketViewModel {
+  tableId: number;
+  cardClass: string;
+  badge: string;
+  choice: 'A' | 'B';
+  tagText: string;
+  tagClass: string;
+  sideText: string;
+  sideClass: string;
+  soupText: string;
+  soupClass: string;
+  mainText: string;
+  mainClass: string;
+  showCookBar: boolean;
+  cookPct: number;
+  cookDone: boolean;
+}
+
 export class UIController {
   private screens: Record<ScreenId, HTMLElement>;
   private toastTimer: number | null = null;
-  private lastTicketsHtml = '';
+  private ticketDomMap = new Map<number, TicketDom>();
 
   constructor() {
     this.screens = {
@@ -175,36 +205,40 @@ export class UIController {
     }
     setText('hud-served', String(snapshot.metrics.mealsServed));
 
-    // 2. Top-Left Overcooked-style floating Order Tickets (ONLY while active orders exist!)
+    // 2. Top-Left Overcooked-style floating Order Tickets (Diff-based DOM update: ZERO flicker!)
     const ticketsEl = document.getElementById('hud-tickets');
     if (ticketsEl) {
-      const cards: string[] = [];
+      const models: TicketViewModel[] = [];
+      const seenTables = new Set<number>();
 
       // 2a. Order memos in player's pocket waiting to tell Chef
       for (const memo of snapshot.player.memos) {
-        const badge = TABLES.find((t) => t.id === memo.tableId)?.badge ?? memo.tableId;
+        seenTables.add(memo.tableId);
+        const badge = TABLES.find((t) => t.id === memo.tableId)?.badge ?? String(memo.tableId);
         const lunch = memo.menuChoice === 'A' ? snapshot.menu.lunchA : snapshot.menu.lunchB;
-        cards.push(`
-          <div class="order-ticket ticket-memo">
-            <div class="ot-head">
-              <span class="ot-seat">${badge}</span>
-              <span class="ot-choice choice-${memo.menuChoice.toLowerCase()}">${memo.menuChoice}</span>
-              <span class="ot-tag">📝 料理長へ</span>
-            </div>
-            <div class="ot-icons">
-              <span class="ot-ic todo">${lunch.sideType === 'salad' ? '🥗' : '🥢'}</span>
-              <span class="ot-ic todo">🍲</span>
-              <span class="ot-ic todo">🍳</span>
-            </div>
-          </div>
-        `);
+        models.push({
+          tableId: memo.tableId,
+          cardClass: 'order-ticket ticket-memo',
+          badge,
+          choice: memo.menuChoice,
+          tagText: '📝 料理長へ',
+          tagClass: 'ot-tag',
+          sideText: lunch.sideType === 'salad' ? '🥗' : '🥢',
+          sideClass: 'ot-ic todo',
+          soupText: '🍲',
+          soupClass: 'ot-ic todo',
+          mainText: '🍳',
+          mainClass: 'ot-ic todo',
+          showCookBar: false,
+          cookPct: 0,
+          cookDone: false,
+        });
       }
 
-      // 2b. Orders relayed to Chef (either waiting for tray or actively on prep counter)
-      const activeTableIds = new Set<number>();
+      // 2b. Trays on stainless prep counters
       for (const tray of snapshot.trays) {
-        activeTableIds.add(tray.tableId);
-        const badge = TABLES.find((t) => t.id === tray.tableId)?.badge ?? tray.tableId;
+        seenTables.add(tray.tableId);
+        const badge = TABLES.find((t) => t.id === tray.tableId)?.badge ?? String(tray.tableId);
         const chefOrd = snapshot.chefOrders.find((o) => o.tableId === tray.tableId);
         const sideDone = tray.sideState === 'salad_dressed' || tray.sideState === 'kobachi_done';
         const complete = sideDone && tray.hasSoup && tray.hasMain;
@@ -216,40 +250,46 @@ export class UIController {
               ? 100
               : 0;
 
-        const sideCls = sideDone
-          ? 'ok'
+        const sideClass = sideDone
+          ? 'ot-ic ok'
           : tray.sideState === 'salad_undressed'
-            ? 'warn'
-            : 'todo';
-        const sideLabel =
+            ? 'ot-ic warn'
+            : 'ot-ic todo';
+        const sideText =
           tray.sideState === 'salad_undressed'
             ? '🥗ドレ'
             : tray.requiredSide === 'salad'
-              ? sideDone ? '🥗✓' : '🥗'
-              : sideDone ? '🥢✓' : '🥢';
+              ? sideDone
+                ? '🥗✓'
+                : '🥗'
+              : sideDone
+                ? '🥢✓'
+                : '🥢';
 
-        cards.push(`
-          <div class="order-ticket ${complete ? 'ticket-ready' : ''}">
-            <div class="ot-head">
-              <span class="ot-seat">${badge}</span>
-              <span class="ot-choice choice-${tray.menuChoice.toLowerCase()}">${tray.menuChoice}</span>
-              ${complete ? '<span class="ot-tag ready">✨配膳OK</span>' : '<span class="ot-tag prep">準備中</span>'}
-            </div>
-            <div class="ot-icons">
-              <span class="ot-ic ${sideCls}">${sideLabel}</span>
-              <span class="ot-ic ${tray.hasSoup ? 'ok' : 'todo'}">${tray.hasSoup ? '🍲✓' : '🍲'}</span>
-              <span class="ot-ic ${tray.hasMain ? 'ok' : 'todo'}">${tray.hasMain ? '🍳✓' : '🍳'}</span>
-            </div>
-            <div class="ot-cook-bar">
-              <div class="ot-cook-fill ${tray.hasMain ? 'done' : ''}" style="width:${cookPct}%"></div>
-            </div>
-          </div>
-        `);
+        models.push({
+          tableId: tray.tableId,
+          cardClass: complete ? 'order-ticket ticket-ready' : 'order-ticket',
+          badge,
+          choice: tray.menuChoice,
+          tagText: complete ? '✨配膳OK' : '準備中',
+          tagClass: complete ? 'ot-tag ready' : 'ot-tag prep',
+          sideText,
+          sideClass,
+          soupText: tray.hasSoup ? '🍲✓' : '🍲',
+          soupClass: tray.hasSoup ? 'ot-ic ok' : 'ot-ic todo',
+          mainText: tray.hasMain ? '🍳✓' : '🍳',
+          mainClass: tray.hasMain ? 'ot-ic ok' : 'ot-ic todo',
+          showCookBar: true,
+          cookPct,
+          cookDone: tray.hasMain,
+        });
       }
 
+      // 2c. Orders relayed to Chef whose tray is not yet set on the prep counter
       for (const ord of snapshot.chefOrders) {
-        if (ord.status === 'plated' || activeTableIds.has(ord.tableId)) continue;
-        const badge = TABLES.find((t) => t.id === ord.tableId)?.badge ?? ord.tableId;
+        if (ord.status === 'plated' || seenTables.has(ord.tableId)) continue;
+        seenTables.add(ord.tableId);
+        const badge = TABLES.find((t) => t.id === ord.tableId)?.badge ?? String(ord.tableId);
         const lunch = ord.menuChoice === 'A' ? snapshot.menu.lunchA : snapshot.menu.lunchB;
         const cookPct =
           ord.status === 'ready_waiting_tray'
@@ -257,29 +297,66 @@ export class UIController {
             : ord.status === 'cooking'
               ? Math.round(ord.cookProgress * 100)
               : 0;
-        cards.push(`
-          <div class="order-ticket ticket-need-tray">
-            <div class="ot-head">
-              <span class="ot-seat">${badge}</span>
-              <span class="ot-choice choice-${ord.menuChoice.toLowerCase()}">${ord.menuChoice}</span>
-              <span class="ot-tag">🪵おぼん未</span>
-            </div>
-            <div class="ot-icons">
-              <span class="ot-ic todo">${lunch.sideType === 'salad' ? '🥗' : '🥢'}</span>
-              <span class="ot-ic todo">🍲</span>
-              <span class="ot-ic ${cookPct >= 100 ? 'warn' : 'todo'}">🍳</span>
-            </div>
-            <div class="ot-cook-bar">
-              <div class="ot-cook-fill" style="width:${cookPct}%"></div>
-            </div>
-          </div>
-        `);
+        models.push({
+          tableId: ord.tableId,
+          cardClass: 'order-ticket ticket-need-tray',
+          badge,
+          choice: ord.menuChoice,
+          tagText: '🪵おぼん未',
+          tagClass: 'ot-tag',
+          sideText: lunch.sideType === 'salad' ? '🥗' : '🥢',
+          sideClass: 'ot-ic todo',
+          soupText: '🍲',
+          soupClass: 'ot-ic todo',
+          mainText: '🍳',
+          mainClass: cookPct >= 100 ? 'ot-ic warn' : 'ot-ic todo',
+          showCookBar: true,
+          cookPct,
+          cookDone: false,
+        });
       }
 
-      const nextHtml = cards.join('');
-      if (nextHtml !== this.lastTicketsHtml) {
-        this.lastTicketsHtml = nextHtml;
-        ticketsEl.innerHTML = nextHtml;
+      // Remove completed / obsolete tickets only
+      for (const [tid, dom] of this.ticketDomMap.entries()) {
+        if (!seenTables.has(tid)) {
+          dom.root.remove();
+          this.ticketDomMap.delete(tid);
+        }
+      }
+
+      // Create new tickets once and diff-patch existing DOM nodes silently in-place!
+      for (const m of models) {
+        let dom = this.ticketDomMap.get(m.tableId);
+        if (!dom) {
+          dom = this.createTicketDom();
+          this.ticketDomMap.set(m.tableId, dom);
+          ticketsEl.appendChild(dom.root);
+        }
+
+        if (dom.root.className !== m.cardClass) dom.root.className = m.cardClass;
+        if (dom.seatEl.textContent !== m.badge) dom.seatEl.textContent = m.badge;
+
+        const choiceCls = `ot-choice choice-${m.choice.toLowerCase()}`;
+        if (dom.choiceEl.className !== choiceCls) dom.choiceEl.className = choiceCls;
+        if (dom.choiceEl.textContent !== m.choice) dom.choiceEl.textContent = m.choice;
+
+        if (dom.tagEl.className !== m.tagClass) dom.tagEl.className = m.tagClass;
+        if (dom.tagEl.textContent !== m.tagText) dom.tagEl.textContent = m.tagText;
+
+        if (dom.sideEl.className !== m.sideClass) dom.sideEl.className = m.sideClass;
+        if (dom.sideEl.textContent !== m.sideText) dom.sideEl.textContent = m.sideText;
+
+        if (dom.soupEl.className !== m.soupClass) dom.soupEl.className = m.soupClass;
+        if (dom.soupEl.textContent !== m.soupText) dom.soupEl.textContent = m.soupText;
+
+        if (dom.mainEl.className !== m.mainClass) dom.mainEl.className = m.mainClass;
+        if (dom.mainEl.textContent !== m.mainText) dom.mainEl.textContent = m.mainText;
+
+        dom.cookBarEl.style.display = m.showCookBar ? '' : 'none';
+        const fillCls = m.cookDone ? 'ot-cook-fill done' : 'ot-cook-fill';
+        if (dom.cookFillEl.className !== fillCls) dom.cookFillEl.className = fillCls;
+        const nextWidth = `${m.cookPct}%`;
+        if (dom.cookFillEl.style.width !== nextWidth) dom.cookFillEl.style.width = nextWidth;
       }
     }
 
@@ -295,12 +372,53 @@ export class UIController {
     const actionPill = document.getElementById('hud-action-pill');
     if (actionPill) {
       if (snapshot.activeHint && !snapshot.player.busyAction) {
-        actionPill.innerHTML = `<kbd>Space</kbd> ${snapshot.activeHint.actionText}`;
+        const nextActionHtml = `<kbd>Space</kbd> ${snapshot.activeHint.actionText}`;
+        if (actionPill.innerHTML !== nextActionHtml) {
+          actionPill.innerHTML = nextActionHtml;
+        }
         actionPill.classList.remove('hidden');
       } else {
         actionPill.classList.add('hidden');
       }
     }
+  }
+
+  private createTicketDom(): TicketDom {
+    const root = document.createElement('div');
+    root.className = 'order-ticket';
+
+    const head = document.createElement('div');
+    head.className = 'ot-head';
+    const seatEl = document.createElement('span');
+    seatEl.className = 'ot-seat';
+    const choiceEl = document.createElement('span');
+    choiceEl.className = 'ot-choice';
+    const tagEl = document.createElement('span');
+    tagEl.className = 'ot-tag';
+    head.append(seatEl, choiceEl, tagEl);
+
+    const icons = document.createElement('div');
+    icons.className = 'ot-icons';
+    const sideEl = document.createElement('span');
+    const soupEl = document.createElement('span');
+    const mainEl = document.createElement('span');
+    icons.append(sideEl, soupEl, mainEl);
+
+    const cookBarEl = document.createElement('div');
+    cookBarEl.className = 'ot-cook-bar';
+    const cookFillEl = document.createElement('div');
+    cookFillEl.className = 'ot-cook-fill';
+    cookBarEl.appendChild(cookFillEl);
+
+    root.append(head, icons, cookBarEl);
+    return { root, seatEl, choiceEl, tagEl, sideEl, soupEl, mainEl, cookBarEl, cookFillEl };
+  }
+
+  public clearOrderTickets(): void {
+    for (const dom of this.ticketDomMap.values()) {
+      dom.root.remove();
+    }
+    this.ticketDomMap.clear();
   }
 
   public showResult(result: EvaluationResult): void {
