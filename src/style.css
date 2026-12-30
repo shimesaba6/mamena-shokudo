@@ -43,7 +43,24 @@ body,
 .screen {
   display: none;
   width: 100%;
-  height: 100dvh;
+  height: 100%;
+}
+
+/* ===== Virtual 90° Landscape Mode (iPhone Safari / OS Lock Fallback!) ===== */
+body.virtual-landscape-body {
+  background: #3d2c1e;
+  overflow: hidden;
+}
+
+#app.virtual-landscape {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 100dvh;
+  height: 100dvw;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+  overflow: hidden;
 }
 
 .screen.screen-active {
@@ -108,6 +125,19 @@ body,
   font-size: 13px;
   line-height: 1.55;
   color: var(--ink-sub);
+}
+
+.rotate-cta-btn {
+  margin-top: 16px;
+  width: 100%;
+  font-size: 15px;
+  padding: 13px 18px;
+}
+
+.rotate-sub-note {
+  margin-top: 8px;
+  font-size: 11px !important;
+  color: #8f745c !important;
 }
 
 /* ===== Buttons ===== */
@@ -187,10 +217,15 @@ body,
   text-align: center;
 }
 
-.title-fs-btn {
+.title-top-tools {
   position: absolute;
   top: 14px;
   right: 16px;
+  display: flex;
+  gap: 6px;
+}
+
+.title-fs-btn {
   background: #fff7e6;
   color: var(--wood-dark);
   border: 2px solid #bfa07a;
@@ -207,6 +242,409 @@ body,
 .title-fs-btn:hover {
   background: #fae8c8;
   transform: translateY(-1px);
+}
+
+/* Mode switch & Co-op panels */
+.mode-switch {
+  display: inline-flex;
+  gap: 6px;
+  background: #efe2c9;
+  border: 2px solid #d4b990;
+  border-radius: 999px;
+  padding: 4px;
+  margin-bottom: 12px;
+}
+
+.mode-tab {
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--ink-sub);
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  padding: 7px 16px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.mode-tab.mode-tab-active {
+  background: #fffaf0;
+  color: var(--wood-dark);
+  box-shadow: 0 2px 8px rgba(67, 43, 28, 0.18);
+}
+
+.coop-intro {
+  font-size: 13px;
+  color: var(--ink-sub);
+  font-weight: 700;
+  margin-bottom: 12px;
+}
+
+.coop-role-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.coop-role-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  background: #fcf5e6;
+  border: 2.5px solid #d6ba91;
+  border-radius: 18px;
+  padding: 16px 14px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.coop-role-card:hover {
+  border-color: var(--accent-orange);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(105, 55, 20, 0.14);
+}
+
+.coop-role-icon {
+  font-size: 32px;
+}
+
+.coop-role-card strong {
+  font-size: 16px;
+  color: var(--wood-dark);
+}
+
+.coop-role-card span {
+  font-size: 12px;
+  color: var(--ink-sub);
+}
+
+/* ===== Lobby & Ingredient Passcode Screen ===== */
+#screen-lobby {
+  padding: calc(14px + var(--safe-top)) calc(14px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(14px + var(--safe-left));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+.lobby-card {
+  width: min(760px, 100%);
+  margin: auto;
+  background: var(--card-bg);
+  border: 4px solid var(--wood-mid);
+  border-radius: 24px;
+  padding: 18px 22px;
+  box-shadow: 0 14px 36px rgba(67, 43, 28, 0.18);
+  text-align: center;
+}
+
+.lobby-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.lobby-title {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 20px;
+  color: var(--wood-dark);
+  flex: 1;
+}
+
+.lobby-back-btn {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+.passcode-slots-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.passcode-slot {
+  width: 82px;
+  height: 76px;
+  border-radius: 16px;
+  background: #f5ebd7;
+  border: 3px dashed #c7a97e;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 900;
+  color: #a88f6c;
+}
+
+.passcode-slot.filled {
+  background: #fff7df;
+  border-style: solid;
+  border-color: #d98230;
+  color: var(--wood-dark);
+}
+
+.ps-em {
+  font-size: 28px;
+  line-height: 1.1;
+}
+
+.ps-lb {
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.passcode-slot-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.btn-sm {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+.ingredient-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.ing-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: #fcf6ea;
+  border: 2px solid #d9c29f;
+  border-radius: 14px;
+  padding: 8px 4px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.ing-btn:hover {
+  border-color: var(--accent-orange);
+  background: #fff3da;
+  transform: translateY(-2px);
+}
+
+.ing-btn:active {
+  transform: scale(0.94);
+}
+
+.ing-emoji {
+  font-size: 26px;
+  line-height: 1.1;
+}
+
+.ing-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--wood-dark);
+}
+
+.lobby-status-msg {
+  font-size: 13px;
+  font-weight: 700;
+  color: #426b36;
+  background: #eef7e8;
+  border: 1.5px solid #a8cc99;
+  border-radius: 12px;
+  padding: 8px 14px;
+  margin-bottom: 12px;
+}
+
+.lobby-status-msg.is-error {
+  color: #9e3824;
+  background: #ffefe9;
+  border-color: #e09280;
+}
+
+.lobby-actions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.waiting-passcode-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: #f9efda;
+  border: 2px solid #dfc194;
+  border-radius: 16px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+
+.wpb-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink-sub);
+}
+
+.wpb-icons {
+  display: flex;
+  gap: 8px;
+}
+
+.wpb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #fffdf7;
+  border: 2px solid #d99b4a;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--wood-dark);
+}
+
+.wpb-chip strong {
+  font-size: 20px;
+}
+
+.wpb-count {
+  background: var(--wood-mid);
+  color: #fff8ea;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+
+.waiting-members-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.member-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 2px solid #dcc5a0;
+  background: #fdf9f1;
+  text-align: left;
+}
+
+.member-card.member-empty {
+  opacity: 0.58;
+  border-style: dashed;
+}
+
+.member-ring-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 3px solid #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+.member-p1 .member-ring-dot {
+  background: #ef5350;
+}
+
+.member-p2 .member-ring-dot {
+  background: #3b82f6;
+}
+
+.member-p3 .member-ring-dot {
+  background: #facc15;
+}
+
+.member-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.member-info strong {
+  font-size: 13.5px;
+  color: var(--wood-dark);
+}
+
+.member-info span {
+  font-size: 11px;
+  color: var(--ink-sub);
+  font-weight: 700;
+}
+
+.waiting-diff-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.wd-label {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--wood-dark);
+}
+
+.wd-pills {
+  display: flex;
+  gap: 6px;
+}
+
+.wd-pill {
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 2px solid #d5bc96;
+  background: #fcf6ea;
+  color: var(--wood-dark);
+  cursor: pointer;
+}
+
+.wd-pill.wd-selected {
+  background: #ffefd0;
+  border-color: var(--accent-orange);
+  box-shadow: 0 0 0 2px rgba(217, 120, 52, 0.2);
+}
+
+.wd-pill:disabled {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.chalk-guest-wait,
+.result-guest-wait {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: #fae6b8;
+  margin-top: 6px;
+}
+
+.result-guest-wait {
+  color: var(--ink-sub);
+  margin-top: 0;
 }
 
 .ios-pwa-hint {
@@ -537,8 +975,8 @@ body,
 
 /* ===== Fullscreen 3D Diorama Play Screen (NO Sidebars, Touch Safe) ===== */
 #screen-play {
-  width: 100vw;
-  height: 100dvh;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
   background: #3d2c1e;
   touch-action: none;
@@ -1130,8 +1568,8 @@ body,
 
 /* ===== Result Screen (Single-Screen No-Scroll 2-Column Design) ===== */
 #screen-result {
-  width: 100vw;
-  height: 100dvh;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
   padding: calc(clamp(8px, 2vh, 22px) + var(--safe-top))
     calc(clamp(10px, 2.4vw, 28px) + var(--safe-right))
@@ -1394,8 +1832,135 @@ body,
   white-space: nowrap;
 }
 
+/* ===== Virtual Landscape Mode Compact Adjustments (mirrors max-height: 500px!) ===== */
+#app.virtual-landscape .title-card {
+  padding: 10px 14px;
+}
+#app.virtual-landscape .title-logo {
+  font-size: 24px;
+}
+#app.virtual-landscape .title-cast-preview {
+  padding: 5px;
+  margin-bottom: 6px;
+}
+#app.virtual-landscape .cast-chip canvas {
+  width: 30px;
+  height: 30px;
+}
+#app.virtual-landscape .lobby-card {
+  padding: 10px 14px;
+}
+#app.virtual-landscape .passcode-slot {
+  width: 64px;
+  height: 58px;
+}
+#app.virtual-landscape .ingredient-grid {
+  gap: 5px;
+  margin-bottom: 8px;
+}
+#app.virtual-landscape .ing-btn {
+  padding: 5px 2px;
+}
+#app.virtual-landscape .ing-emoji {
+  font-size: 20px;
+}
+#app.virtual-landscape .hud-tickets {
+  top: 8px;
+  left: 10px;
+  gap: 6px;
+  max-width: 56%;
+}
+#app.virtual-landscape .order-ticket {
+  min-width: 132px;
+  padding: 6px 9px;
+}
+#app.virtual-landscape .ot-seat {
+  font-size: 17px;
+}
+#app.virtual-landscape .ot-choice {
+  width: 21px;
+  height: 21px;
+  font-size: 12px;
+}
+#app.virtual-landscape .ot-ic {
+  font-size: 13px;
+  padding: 2px 5px;
+}
+#app.virtual-landscape .hud-top-right {
+  top: 8px;
+  right: 10px;
+  gap: 5px;
+}
+#app.virtual-landscape .hud-status-pill {
+  padding: 4px 10px;
+  gap: 6px;
+}
+#app.virtual-landscape .hud-circle-btn {
+  width: 34px;
+  height: 34px;
+  font-size: 14px;
+}
+#app.virtual-landscape .virtual-joystick {
+  width: 102px;
+  height: 102px;
+  left: 14px;
+  bottom: 12px;
+}
+#app.virtual-landscape .joystick-knob {
+  width: 44px;
+  height: 44px;
+  font-size: 17px;
+}
+#app.virtual-landscape .touch-action-btn {
+  width: 82px;
+  height: 82px;
+  right: 16px;
+  bottom: 14px;
+}
+#app.virtual-landscape .result-card {
+  grid-template-columns: minmax(150px, 34%) 1fr;
+  padding: 10px 14px;
+  gap: 12px;
+}
+#app.virtual-landscape #result-chef-canvas {
+  width: 118px;
+  height: 96px;
+}
+#app.virtual-landscape .rank-seal {
+  width: 52px;
+  height: 52px;
+  font-size: 32px;
+}
+#app.virtual-landscape .title-plaque {
+  font-size: 15px;
+  padding: 4px 11px;
+}
+
 /* ===== Smartphone Landscape Compact Optimization (e.g. 844×390, 932×430) ===== */
 @media (max-height: 500px) {
+  .lobby-card {
+    padding: 10px 14px;
+  }
+  .passcode-slot {
+    width: 64px;
+    height: 56px;
+  }
+  .ps-em {
+    font-size: 22px;
+  }
+  .ingredient-grid {
+    gap: 5px;
+    margin-bottom: 8px;
+  }
+  .ing-btn {
+    padding: 4px 2px;
+  }
+  .ing-emoji {
+    font-size: 20px;
+  }
+  .ing-label {
+    font-size: 9.5px;
+  }
   .title-card {
     padding: 12px 16px;
     border-radius: 18px;

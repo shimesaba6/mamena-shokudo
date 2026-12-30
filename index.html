@@ -22,20 +22,27 @@
     />
   </head>
   <body>
-    <div id="app">
-      <!-- スマホ縦向き時の横向き案内オーバーレイ -->
-      <div id="rotate-overlay" class="rotate-overlay hidden">
-        <div class="rotate-card">
-          <div class="rotate-icon">📱</div>
-          <h2>スマホを横向きにして遊んでね</h2>
-          <p>『まめな食堂』は横画面でゆったり遊べる古民家ジオラマゲームにゃ🐾</p>
-        </div>
+    <!-- スマホ縦向き時の横向き案内オーバーレイ（#appの外に置き、未回転で常に正面表示） -->
+    <div id="rotate-overlay" class="rotate-overlay hidden">
+      <div class="rotate-card">
+        <div class="rotate-icon">📱</div>
+        <h2>スマホを横向きにして遊んでね</h2>
+        <p>『まめな食堂』は横画面でゆったり遊べる古民家ジオラマゲームにゃ🐾</p>
+        <button id="btn-force-landscape" class="btn-primary rotate-cta-btn" type="button">
+          📱 横向き・全画面で遊ぶ
+        </button>
+        <p class="rotate-sub-note">回転ロック中でもボタンひとつで横画面に切り替えられます</p>
       </div>
+    </div>
 
+    <div id="app">
       <!-- タイトル画面 -->
       <section id="screen-title" class="screen screen-active">
         <div class="title-card">
-          <button id="btn-fullscreen-title" class="title-fs-btn" type="button" title="全画面表示の切り替え">⛶ 全画面</button>
+          <div class="title-top-tools">
+            <button class="title-fs-btn btn-exit-virtual-landscape hidden" type="button" title="回転を戻す">🔄 縦に戻す</button>
+            <button id="btn-fullscreen-title" class="title-fs-btn" type="button" title="全画面表示の切り替え">⛶ 全画面</button>
+          </div>
           <div class="title-badge">広島県・大崎下島 古民家3Dジオラマ接客シミュレーション</div>
           <h1 class="title-logo">まめな食堂</h1>
           <p class="title-subtitle">〜島ねこたちと過ごす、ほのぼのランチの5分間〜</p>
@@ -44,32 +51,64 @@
             <!-- JSで透過済み猫キャラ13種を並べて表示 -->
           </div>
 
-          <div class="difficulty-section">
-            <h2 class="section-heading">営業の忙しさを選んでください</h2>
-            <div class="difficulty-grid" id="difficulty-grid">
-              <button class="diff-card" data-difficulty="easy">
-                <div class="diff-header">
-                  <span class="diff-icon">🍊</span>
-                  <span class="diff-name">簡単</span>
-                  <span class="diff-tag">かなりゆったり</span>
-                </div>
-                <p class="diff-desc">同時に最大2組まで。来店もゆっくりで猶予も長めなので、初めてでものんびり楽しめます。</p>
+          <!-- プレイモード切替（ひとりで遊ぶ / みんなで遊ぶ） -->
+          <div class="mode-switch" role="tablist">
+            <button id="tab-mode-solo" class="mode-tab mode-tab-active" type="button">🐱 ひとりで遊ぶ</button>
+            <button id="tab-mode-coop" class="mode-tab" type="button">🐱🐱🐱 みんなで遊ぶ（最大3人）</button>
+          </div>
+
+          <!-- ひとり用パネル -->
+          <div id="panel-mode-solo">
+            <div class="difficulty-section">
+              <h2 class="section-heading">営業の忙しさを選んでください</h2>
+              <div class="difficulty-grid" id="difficulty-grid">
+                <button class="diff-card" data-difficulty="easy">
+                  <div class="diff-header">
+                    <span class="diff-icon">🍊</span>
+                    <span class="diff-name">簡単</span>
+                    <span class="diff-tag">かなりゆったり</span>
+                  </div>
+                  <p class="diff-desc">同時に最大2組まで。来店もゆっくりで猶予も長めなので、初めてでものんびり楽しめます。</p>
+                </button>
+                <button class="diff-card diff-selected" data-difficulty="normal">
+                  <div class="diff-header">
+                    <span class="diff-icon">🍋</span>
+                    <span class="diff-name">普通</span>
+                    <span class="diff-tag">おすすめ</span>
+                  </div>
+                  <p class="diff-desc">同時に最大3組まで。1人でも無理なく段取りを楽しめる、ほのぼのちょうどよいテンポです。</p>
+                </button>
+                <button class="diff-card" data-difficulty="hard">
+                  <div class="diff-header">
+                    <span class="diff-icon">🐟</span>
+                    <span class="diff-name">難しい</span>
+                    <span class="diff-tag">程よいやりごたえ</span>
+                  </div>
+                  <p class="diff-desc">最大4〜5組が来店！賑やかなランチタイムで動線の工夫と手際のよさが光ります。</p>
+                </button>
+              </div>
+            </div>
+
+            <div class="title-actions">
+              <button id="btn-to-menu" class="btn-primary">本日のメニューを確認して開店する</button>
+            </div>
+          </div>
+
+          <!-- みんなで遊ぶ（最大3人）パネル -->
+          <div id="panel-mode-coop" class="hidden">
+            <p class="coop-intro">
+              3つの食材を「あいことば」にして、友達と最大3人で協力ホール接客！（1P赤・2P青・3P黄）
+            </p>
+            <div class="coop-role-grid">
+              <button id="btn-coop-host" class="coop-role-card" type="button">
+                <span class="coop-role-icon">🏠</span>
+                <strong>部屋をつくる（ホスト）</strong>
+                <span>食材3つのあいことばを決めて友達を待ちます</span>
               </button>
-              <button class="diff-card diff-selected" data-difficulty="normal">
-                <div class="diff-header">
-                  <span class="diff-icon">🍋</span>
-                  <span class="diff-name">普通</span>
-                  <span class="diff-tag">おすすめ</span>
-                </div>
-                <p class="diff-desc">同時に最大3組まで。1人でも無理なく段取りを楽しめる、ほのぼのちょうどよいテンポです。</p>
-              </button>
-              <button class="diff-card" data-difficulty="hard">
-                <div class="diff-header">
-                  <span class="diff-icon">🐟</span>
-                  <span class="diff-name">難しい</span>
-                  <span class="diff-tag">程よいやりごたえ</span>
-                </div>
-                <p class="diff-desc">最大4〜5組が来店！賑やかなランチタイムで動線の工夫と手際のよさが光ります。</p>
+              <button id="btn-coop-guest" class="coop-role-card" type="button">
+                <span class="coop-role-icon">🚪</span>
+                <strong>部屋に入る（ゲスト）</strong>
+                <span>友達と同じ食材3つを選んで合流します</span>
               </button>
             </div>
           </div>
@@ -79,13 +118,75 @@
             <span>🖱️ クリック移動 ／ 📱 スマホ横画面ジョイスティック対応</span>
           </div>
 
-          <div class="title-actions">
-            <button id="btn-to-menu" class="btn-primary">本日のメニューを確認して開店する</button>
-          </div>
           <p id="asset-loading-status" class="loading-status">島ねこたちをお迎え中…</p>
           <p id="ios-pwa-hint" class="ios-pwa-hint hidden">
             📱 iPhoneは共有ボタン →「ホーム画面に追加」で全画面になります
           </p>
+        </div>
+      </section>
+
+      <!-- マルチプレイ：食材あいことば入力 ＆ 待機ロビー画面 -->
+      <section id="screen-lobby" class="screen">
+        <div class="lobby-card">
+          <div class="lobby-head">
+            <button id="btn-lobby-back" class="btn-ghost lobby-back-btn" type="button">← 戻る</button>
+            <h2 id="lobby-title" class="lobby-title">食材3つのあいことばを選ぼう</h2>
+            <button class="title-fs-btn btn-exit-virtual-landscape hidden" type="button">🔄 縦に戻す</button>
+          </div>
+
+          <!-- ステップA：食材3種のあいことば選択 -->
+          <div id="lobby-step-passcode">
+            <div class="passcode-slots-row">
+              <div class="passcode-slot" id="pass-slot-0">？</div>
+              <div class="passcode-slot" id="pass-slot-1">？</div>
+              <div class="passcode-slot" id="pass-slot-2">？</div>
+              <div class="passcode-slot-tools">
+                <button id="btn-pass-clear" class="btn-ghost btn-sm" type="button">やり直し</button>
+                <button id="btn-pass-random" class="btn-secondary btn-sm" type="button">🎲 おまかせ</button>
+              </div>
+            </div>
+
+            <div id="ingredient-grid" class="ingredient-grid">
+              <!-- JSで12種の食材ボタンを生成 -->
+            </div>
+
+            <p id="lobby-error-msg" class="lobby-status-msg hidden"></p>
+
+            <div class="lobby-actions">
+              <button id="btn-pass-submit" class="btn-primary" type="button" disabled>
+                このあいことばで部屋をつくる
+              </button>
+            </div>
+          </div>
+
+          <!-- ステップB：待機ロビー（部屋開設後／参加後） -->
+          <div id="lobby-step-waiting" class="hidden">
+            <div class="waiting-passcode-banner">
+              <span class="wpb-label">あいことば</span>
+              <div id="waiting-passcode-icons" class="wpb-icons"></div>
+              <span id="waiting-count-pill" class="wpb-count">参加中 1 / 3人</span>
+            </div>
+
+            <div id="waiting-members-grid" class="waiting-members-grid">
+              <!-- 1P / 2P / 3P リアルタイムメンバー表示 -->
+            </div>
+
+            <div class="waiting-diff-row" id="lobby-diff-row">
+              <span class="wd-label">難易度：</span>
+              <div class="wd-pills" id="lobby-diff-pills">
+                <button class="wd-pill" data-lobby-diff="easy" type="button">🍊 簡単</button>
+                <button class="wd-pill wd-selected" data-lobby-diff="normal" type="button">🍋 普通</button>
+                <button class="wd-pill" data-lobby-diff="hard" type="button">🐟 難しい</button>
+              </div>
+            </div>
+
+            <p id="waiting-status-msg" class="lobby-status-msg">お部屋が開きました！同じあいことばを友達に伝えてね</p>
+
+            <div class="lobby-actions">
+              <button id="btn-lobby-start" class="btn-primary" type="button">営業スタート！（メニュー確認へ）</button>
+              <button id="btn-lobby-leave" class="btn-secondary" type="button">お部屋を出る</button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -150,10 +251,13 @@
               <div class="flow-step">⑤ 食後の食器回収→洗い場→食器戸棚</div>
             </div>
 
-            <div class="chalk-actions">
+            <div class="chalk-actions" id="chalk-host-actions">
               <button id="btn-reroll-menu" class="btn-secondary">別のメニューにする</button>
               <button id="btn-start-game" class="btn-primary">のれんを出して営業スタート！</button>
             </div>
+            <p id="chalk-guest-wait" class="chalk-guest-wait hidden">
+              🐾 ホストがのれんを出して営業をスタートするのを待っています…
+            </p>
           </div>
         </div>
       </section>
@@ -193,6 +297,7 @@
               <button id="btn-peek-menu" class="hud-circle-btn" title="本日のメニューを見る">📋</button>
               <button id="btn-toggle-bgm" class="hud-circle-btn" title="BGM・効果音 オン／オフ">🔊</button>
               <button id="btn-fullscreen-play" class="hud-circle-btn" title="全画面表示の切り替え">⛶</button>
+              <button class="hud-circle-btn btn-exit-virtual-landscape hidden" type="button" title="仮想横向きを解除">🔄</button>
               <button id="btn-pause" class="hud-circle-btn" title="一時停止">⏸</button>
             </div>
           </div>
@@ -265,7 +370,7 @@
             <div class="result-rank-row">
               <div class="rank-seal" id="result-rank-seal">A</div>
               <div class="result-title-block">
-                <div class="result-title-kicker">本日の称号</div>
+                <div class="result-title-kicker" id="result-title-kicker">本日の称号</div>
                 <div class="title-plaque" id="result-title-plaque">★ まめな食堂のエース ★</div>
               </div>
             </div>
@@ -280,10 +385,14 @@
               <div class="kpi-compact"><span>✨ スコア</span><strong id="res-score">0点</strong></div>
             </div>
 
-            <div class="result-actions">
+            <div class="result-actions" id="result-actions-row">
               <button id="btn-retry" class="btn-primary">もう一度遊ぶ</button>
+              <button id="btn-result-lobby" class="btn-secondary hidden">ロビーへ戻る</button>
               <button id="btn-back-title" class="btn-secondary">タイトルへ戻る</button>
             </div>
+            <p id="result-guest-wait" class="result-guest-wait hidden">
+              🐾 ホストが次の操作を選んでいます…
+            </p>
           </div>
         </div>
       </section>

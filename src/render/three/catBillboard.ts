@@ -53,7 +53,8 @@ export interface CatStandHandle {
 export function createCatStand(
   catId: string,
   targetHeight: number,
-  withPlayerRing = false
+  withPlayerRing = false,
+  ringColor = '#f5be49'
 ): CatStandHandle {
   const root = new THREE.Group();
   const pivot = new THREE.Group();
@@ -110,15 +111,15 @@ export function createCatStand(
   contactShadow.position.y = 0.015;
   root.add(contactShadow);
 
-  // Optional warm golden ground ring for player readability
+  // Optional glowing ground ring (gold in solo; 1P red / 2P blue / 3P yellow in multiplayer!)
   let ring: THREE.Mesh | null = null;
   if (withPlayerRing) {
     ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.46, 0.56, 28),
+      new THREE.RingGeometry(0.46, 0.58, 28),
       new THREE.MeshBasicMaterial({
-        color: '#f5be49',
+        color: ringColor,
         transparent: true,
-        opacity: 0.82,
+        opacity: 0.88,
         side: THREE.DoubleSide,
         depthWrite: false,
       })

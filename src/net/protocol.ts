@@ -1,0 +1,102 @@
+import type { SoundEffectKey } from '../audio/soundEngine';
+import type {
+  BusyAction,
+  ChefOrder,
+  ChefState,
+  CustomerState,
+  DailyMenu,
+  DifficultyKey,
+  EvaluationResult,
+  FloatingEffect,
+  InteractHint,
+  KitchenTray,
+  MenuChoice,
+  OrderMemo,
+  PlayerCarryItem,
+  PlayerSlot,
+  TableRuntime,
+} from '../types/game';
+
+export interface LobbyMember {
+  slot: PlayerSlot;
+  connected: boolean;
+  isHost: boolean;
+  label: string;
+}
+
+export interface NetPlayerState {
+  slot: PlayerSlot;
+  active: boolean;
+  x: number;
+  y: number;
+  facing: number;
+  isMoving: boolean;
+  animTime: number;
+  carry: PlayerCarryItem;
+  memos: OrderMemo[];
+  busyAction: BusyAction | null;
+  activeHint: InteractHint | null;
+}
+
+export interface NetCustomerState {
+  uid: number;
+  catId: string;
+  tableId: number;
+  x: number;
+  y: number;
+  facing: number;
+  state: CustomerState;
+  menuChoice: MenuChoice | null;
+  stateTimer: number;
+  animTime: number;
+  bubbleText: string | null;
+  isWalking: boolean;
+}
+
+export interface NetChefState {
+  x: number;
+  y: number;
+  facing: number;
+  state: ChefState;
+  animTime: number;
+  bubbleText: string | null;
+  isWalking: boolean;
+}
+
+export interface NetWorldSnapshot {
+  seq: number;
+  elapsedSec: number;
+  remainingSec: number;
+  clockText: string;
+  isLastOrder: boolean;
+  paused: boolean;
+  finished: boolean;
+  mealsServed: number;
+  checkoutsCompleted: number;
+  players: NetPlayerState[];
+  chef: NetChefState;
+  customers: NetCustomerState[];
+  tables: TableRuntime[];
+  trays: KitchenTray[];
+  chefOrders: ChefOrder[];
+  effects: FloatingEffect[];
+  sounds: SoundEffectKey[];
+  toast: string | null;
+}
+
+// Host -> Guest messages
+export type HostToGuestMsg =
+  | { type: 'welcome'; assignedSlot: PlayerSlot; passcode: string[]; difficulty: DifficultyKey; members: LobbyMember[] }
+  | { type: 'room_full' }
+  | { type: 'lobby_state'; passcode: string[]; difficulty: DifficultyKey; members: LobbyMember[] }
+  | { type: 'start_menu'; menu: DailyMenu; difficulty: DifficultyKey; playerCount: number }
+  | { type: 'start_game'; menu: DailyMenu; difficulty: DifficultyKey; playerCount: number }
+  | { type: 'world_state'; state: NetWorldSnapshot }
+  | { type: 'game_result'; result: EvaluationResult }
+  | { type: 'return_lobby'; passcode: string[]; difficulty: DifficultyKey; members: LobbyMember[] };
+
+// Guest -> Host messages
+export type GuestToHostMsg =
+  | { type: 'guest_input'; ix: number; iy: number }
+  | { type: 'guest_action' }
+  | { type: 'guest_click'; wx: number; wz: number };

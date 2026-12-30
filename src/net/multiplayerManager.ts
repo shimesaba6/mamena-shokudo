@@ -1,0 +1,448 @@
+import Peer, { type DataConnection } from 'peerjs';
+import type { DailyMenu, DifficultyKey, EvaluationResult, PlayerSlot } from '../types/game';
+import { buildRoomPeerId } from './passcode';
+import type {
+  GuestToHostMsg,
+  HostToGuestMsg,
+  LobbyMember,
+  NetWorldSnapshot,
+} from './protocol';
+
+export type NetRole = 'solo' | 'host' | 'guest';
+
+export interface MultiplayerCallbacks {
+  onStatus: (text: string, isError?: boolean) => void;
+  onLobbyUpdated: (info: {
+    role: NetRole;
+    mySlot: PlayerSlot;
+    passcode: string[];
+    difficulty: DifficultyKey;
+    members: LobbyMember[];
+  }) => void;
+  onStartMenu: (menu: DailyMenu, difficulty: DifficultyKey, playerCount: number) => void;
+  onStartGame: (menu: DailyMenu, difficulty: DifficultyKey, playerCount: number) => void;
+  onWorldState: (state: NetWorldSnapshot) => void;
+  onGameResult: (result: EvaluationResult) => void;
+  onReturnLobby: () => void;
+  onGuestInput: (slot: PlayerSlot, ix: number, iy: number) => void;
+  onGuestAction: (slot: PlayerSlot) => void;
+  onGuestClick: (slot: PlayerSlot, wx: number, wz: number) => void;
+  onGuestDisconnected: (slot: PlayerSlot) => void;
+  onHostDisconnected: () => void;
+}
+
+export class MultiplayerManager {
+  public role: NetRole = 'solo';
+  public mySlot: PlayerSlot = 1;
+  public passcode: string[] = [];
+  public difficulty: DifficultyKey = 'normal';
+
+  private peer: Peer | null = null;
+  private hostConn: DataConnection | null = null; // Guest -> Host
+  private guestConns = new Map<PlayerSlot, DataConnection>(); // Host -> Guests (slots 2 & 3)
+  private joinTimer: number | null = null;
+  private lastInputSentAt = 0;
+  private lastSentIx = 0;
+  private lastSentIy = 0;
+
+  constructor(private cb: MultiplayerCallbacks) {}
+
+  public isMultiplayer(): boolean {
+    return this.role === 'host' || this.role === 'guest';
+  }
+
+  public getActiveSlots(): PlayerSlot[] {
+    if (this.role === 'solo') return [1];
+    const slots: PlayerSlot[] = [1];
+    if (this.guestConns.has(2)) slots.push(2);
+    if (this.guestConns.has(3)) slots.push(3);
+    return slots;
+  }
+
+  public getMembers(): LobbyMember[] {
+    return [
+      { slot: 1, connected: true, isHost: true, label: '1P（ホスト・赤）' },
+      {
+        slot: 2,
+        connected: this.role === 'host' ? this.guestConns.has(2) : this.lastKnownMembers[1]?.connected ?? false,
+        isHost: false,
+        label: '2P（ゲスト・青）',
+      },
+      {
+        slot: 3,
+        connected: this.role === 'host' ? this.guestConns.has(3) : this.lastKnownMembers[2]?.connected ?? false,
+        isHost: false,
+        label: '3P（ゲスト・黄）',
+      },
+    ];
+  }
+
+  private lastKnownMembers: LobbyMember[] = [];
+
+  /** ホストとして食材あいことばの部屋を作成 */
+  public createRoom(passcode: string[], difficulty: DifficultyKey): void {
+    this.leaveRoom();
+    this.role = 'host';
+    this.mySlot = 1;
+    this.passcode = [...passcode];
+    this.difficulty = difficulty;
+
+    const roomId = buildRoomPeerId(passcode);
+    this.cb.onStatus('お部屋を準備中にゃ…');
+
+    const peer = new Peer(roomId, { debug: 0 });
+    this.peer = peer;
+
+    peer.on('open', () => {
+      if (this.peer !== peer) return;
+      this.cb.onStatus('お部屋が開きました！同じあいことばを友達に伝えてね');
+      this.notifyLobbyLocal();
+    });
+
+    peer.on('connection', (conn) => {
+      if (this.peer !== peer) return;
+      conn.on('open', () => {
+        // Assign free slot (2 or 3)
+        let assigned: PlayerSlot | null = null;
+        if (!this.guestConns.has(2)) assigned = 2;
+        else if (!this.guestConns.has(3)) assigned = 3;
+
+        if (!assigned) {
+          this.sendToConn(conn, { type: 'room_full' });
+          window.setTimeout(() => conn.close(), 300);
+          return;
+        }
+
+        this.guestConns.set(assigned, conn);
+        const members = this.getMembers();
+        this.sendToConn(conn, {
+          type: 'welcome',
+          assignedSlot: assigned,
+          passcode: this.passcode,
+          difficulty: this.difficulty,
+          members,
+        });
+        this.broadcastLobbyState();
+        this.cb.onStatus(`${assigned}P がお部屋に参加したにゃ！`);
+
+        conn.on('data', (raw) => {
+          const msg = raw as GuestToHostMsg;
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.type === 'guest_input') {
+            this.cb.onGuestInput(assigned!, msg.ix, msg.iy);
+          } else if (msg.type === 'guest_action') {
+            this.cb.onGuestAction(assigned!);
+          } else if (msg.type === 'guest_click') {
+            this.cb.onGuestClick(assigned!, msg.wx, msg.wz);
+          }
+        });
+
+        const handleLeave = () => {
+          if (this.guestConns.get(assigned!) === conn) {
+            this.guestConns.delete(assigned!);
+            this.broadcastLobbyState();
+            this.cb.onGuestDisconnected(assigned!);
+          }
+        };
+        conn.on('close', handleLeave);
+        conn.on('error', handleLeave);
+      });
+    });
+
+    peer.on('error', (err) => {
+      if (this.peer !== peer) return;
+      const errType = (err as { type?: string }).type ?? '';
+      if (errType === 'unavailable-id') {
+        this.cb.onStatus(
+          '同じあいことばのお部屋がすでに開かれています。別の食材3つを選んでみてね',
+          true
+        );
+      } else {
+        this.cb.onStatus(
+          '通信サーバーへの接続に少し時間がかかっています。もう一度お試しください',
+          true
+        );
+      }
+      this.leaveRoom();
+    });
+  }
+
+  /** ゲストとして同じ食材あいことばの部屋へ参加 */
+  public joinRoom(passcode: string[]): void {
+    this.leaveRoom();
+    this.role = 'guest';
+    this.passcode = [...passcode];
+
+    const targetId = buildRoomPeerId(passcode);
+    this.cb.onStatus('同じあいことばのお部屋を探しています…');
+
+    const peer = new Peer({ debug: 0 });
+    this.peer = peer;
+
+    this.joinTimer = window.setTimeout(() => {
+      if (this.role === 'guest' && (!this.hostConn || !this.hostConn.open)) {
+        this.cb.onStatus('同じあいことばの部屋が見つかりませんでした。食材を確認してね', true);
+        this.leaveRoom();
+      }
+    }, 9000);
+
+    peer.on('open', () => {
+      if (this.peer !== peer) return;
+      const conn = peer.connect(targetId, { reliable: true });
+      this.hostConn = conn;
+
+      conn.on('open', () => {
+        if (this.joinTimer !== null) {
+          window.clearTimeout(this.joinTimer);
+          this.joinTimer = null;
+        }
+        this.cb.onStatus('お部屋に接続しました！メンバー情報を同期中…');
+      });
+
+      conn.on('data', (raw) => {
+        const msg = raw as HostToGuestMsg;
+        if (!msg || typeof msg !== 'object') return;
+        this.handleHostMessage(msg);
+      });
+
+      const handleDisconnect = () => {
+        if (this.hostConn !== conn) return;
+        this.clearJoinTimer();
+        this.hostConn = null;
+        this.cb.onHostDisconnected();
+      };
+      conn.on('close', handleDisconnect);
+      conn.on('error', handleDisconnect);
+    });
+
+    peer.on('error', (err) => {
+      if (this.peer !== peer) return;
+      this.clearJoinTimer();
+      const errType = (err as { type?: string }).type ?? '';
+      if (errType === 'peer-unavailable') {
+        this.cb.onStatus(
+          '同じあいことばの部屋が見つかりませんでした。ホストが部屋を開いているか確認してね',
+          true
+        );
+      } else {
+        this.cb.onStatus(
+          'お部屋への接続に失敗しました。あいことばを確認してもう一度試してね',
+          true
+        );
+      }
+      this.leaveRoom();
+    });
+  }
+
+  private handleHostMessage(msg: HostToGuestMsg): void {
+    switch (msg.type) {
+      case 'room_full':
+        this.cb.onStatus('このお部屋は満員（3/3人）だったにゃ。別のあいことばで遊ぼうね', true);
+        this.leaveRoom();
+        break;
+      case 'welcome':
+        this.clearJoinTimer();
+        this.mySlot = msg.assignedSlot;
+        this.passcode = msg.passcode;
+        this.difficulty = msg.difficulty;
+        this.lastKnownMembers = msg.members;
+        this.cb.onStatus(`${msg.assignedSlot}P として参加しました！ホストの開始を待っています…`);
+        this.cb.onLobbyUpdated({
+          role: 'guest',
+          mySlot: this.mySlot,
+          passcode: this.passcode,
+          difficulty: this.difficulty,
+          members: msg.members,
+        });
+        break;
+      case 'lobby_state':
+        this.passcode = msg.passcode;
+        this.difficulty = msg.difficulty;
+        this.lastKnownMembers = msg.members;
+        this.cb.onLobbyUpdated({
+          role: 'guest',
+          mySlot: this.mySlot,
+          passcode: this.passcode,
+          difficulty: this.difficulty,
+          members: msg.members,
+        });
+        break;
+      case 'start_menu':
+        this.cb.onStartMenu(msg.menu, msg.difficulty, msg.playerCount);
+        break;
+      case 'start_game':
+        this.cb.onStartGame(msg.menu, msg.difficulty, msg.playerCount);
+        break;
+      case 'world_state':
+        this.cb.onWorldState(msg.state);
+        break;
+      case 'game_result':
+        this.cb.onGameResult(msg.result);
+        break;
+      case 'return_lobby':
+        this.passcode = msg.passcode;
+        this.difficulty = msg.difficulty;
+        this.lastKnownMembers = msg.members;
+        this.cb.onLobbyUpdated({
+          role: 'guest',
+          mySlot: this.mySlot,
+          passcode: this.passcode,
+          difficulty: this.difficulty,
+          members: msg.members,
+        });
+        this.cb.onReturnLobby();
+        break;
+    }
+  }
+
+  public setHostDifficulty(diff: DifficultyKey): void {
+    if (this.role !== 'host') return;
+    this.difficulty = diff;
+    this.broadcastLobbyState();
+  }
+
+  public broadcastLobbyState(): void {
+    if (this.role !== 'host') return;
+    const members = this.getMembers();
+    this.broadcastToGuests({
+      type: 'lobby_state',
+      passcode: this.passcode,
+      difficulty: this.difficulty,
+      members,
+    });
+    this.notifyLobbyLocal();
+  }
+
+  private notifyLobbyLocal(): void {
+    this.cb.onLobbyUpdated({
+      role: this.role,
+      mySlot: this.mySlot,
+      passcode: this.passcode,
+      difficulty: this.difficulty,
+      members: this.getMembers(),
+    });
+  }
+
+  public broadcastStartMenu(menu: DailyMenu, difficulty: DifficultyKey): void {
+    if (this.role !== 'host') return;
+    this.broadcastToGuests({
+      type: 'start_menu',
+      menu,
+      difficulty,
+      playerCount: this.getActiveSlots().length,
+    });
+  }
+
+  public broadcastStartGame(menu: DailyMenu, difficulty: DifficultyKey): void {
+    if (this.role !== 'host') return;
+    this.broadcastToGuests({
+      type: 'start_game',
+      menu,
+      difficulty,
+      playerCount: this.getActiveSlots().length,
+    });
+  }
+
+  public broadcastWorldState(state: NetWorldSnapshot): void {
+    if (this.role !== 'host' || this.guestConns.size === 0) return;
+    this.broadcastToGuests({ type: 'world_state', state });
+  }
+
+  public broadcastGameResult(result: EvaluationResult): void {
+    if (this.role !== 'host') return;
+    this.broadcastToGuests({ type: 'game_result', result });
+  }
+
+  public broadcastReturnLobby(): void {
+    if (this.role !== 'host') return;
+    const members = this.getMembers();
+    this.broadcastToGuests({
+      type: 'return_lobby',
+      passcode: this.passcode,
+      difficulty: this.difficulty,
+      members,
+    });
+    this.notifyLobbyLocal();
+  }
+
+  /** Guest -> Host: throttled (~25Hz) directional vector + immediate on stop */
+  public sendGuestInput(ix: number, iy: number): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    const now = performance.now();
+    const isStop = ix === 0 && iy === 0;
+    const wasMoving = this.lastSentIx !== 0 || this.lastSentIy !== 0;
+    const changed = Math.abs(ix - this.lastSentIx) > 0.04 || Math.abs(iy - this.lastSentIy) > 0.04;
+
+    if ((isStop && wasMoving) || (changed && now - this.lastInputSentAt >= 38)) {
+      this.lastInputSentAt = now;
+      this.lastSentIx = ix;
+      this.lastSentIy = iy;
+      this.sendToConn(this.hostConn, { type: 'guest_input', ix, iy });
+    }
+  }
+
+  /** Guest -> Host: immediate action press */
+  public sendGuestAction(): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.sendToConn(this.hostConn, { type: 'guest_action' });
+  }
+
+  /** Guest -> Host: tap/click world destination */
+  public sendGuestClick(wx: number, wz: number): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.sendToConn(this.hostConn, { type: 'guest_click', wx, wz });
+  }
+
+  public leaveRoom(): void {
+    this.clearJoinTimer();
+    for (const c of this.guestConns.values()) {
+      try {
+        c.close();
+      } catch {
+        // Ignore
+      }
+    }
+    this.guestConns.clear();
+    if (this.hostConn) {
+      try {
+        this.hostConn.close();
+      } catch {
+        // Ignore
+      }
+      this.hostConn = null;
+    }
+    if (this.peer) {
+      try {
+        this.peer.destroy();
+      } catch {
+        // Ignore
+      }
+      this.peer = null;
+    }
+    this.role = 'solo';
+    this.mySlot = 1;
+    this.lastKnownMembers = [];
+  }
+
+  private clearJoinTimer(): void {
+    if (this.joinTimer !== null) {
+      window.clearTimeout(this.joinTimer);
+      this.joinTimer = null;
+    }
+  }
+
+  private broadcastToGuests(msg: HostToGuestMsg): void {
+    for (const conn of this.guestConns.values()) {
+      this.sendToConn(conn, msg);
+    }
+  }
+
+  private sendToConn(conn: DataConnection, msg: HostToGuestMsg | GuestToHostMsg): void {
+    if (!conn.open) return;
+    try {
+      conn.send(msg);
+    } catch {
+      // Ignore transient send errors
+    }
+  }
+}

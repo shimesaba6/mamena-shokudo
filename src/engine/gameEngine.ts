@@ -13,14 +13,15 @@ import {
   ENTRANCE_SPAWN,
   MAP_COLS,
   MAP_ROWS,
-  PLAYER_SPAWN,
+  PLAYER_SPAWNS,
   REGISTER_QUEUE_POSITIONS,
   STATIONS,
   TABLES,
   TRAY_SLOTS,
   type MapData,
 } from '../data/mapLayout';
-import type { SoundEngine } from '../audio/soundEngine';
+import type { SoundEffectKey, SoundEngine } from '../audio/soundEngine';
+import type { NetWorldSnapshot } from '../net/protocol';
 import type {
   ChefEntity,
   ChefOrder,
@@ -36,6 +37,7 @@ import type {
   KitchenTray,
   PendingTarget,
   PlayerEntity,
+  PlayerSlot,
   SideType,
   StationDef,
   TableDef,
@@ -53,7 +55,8 @@ export interface GameSnapshot {
   finished: boolean;
   difficulty: DifficultyConfig;
   menu: DailyMenu;
-  player: PlayerEntity;
+  player: PlayerEntity; // Active local viewer's player (defaults to 1P on host/solo)
+  players: PlayerEntity[]; // All 1..3 players in session
   chef: ChefEntity;
   customers: CustomerEntity[];
   tables: TableRuntime[];
@@ -76,7 +79,7 @@ export class GameEngine {
   public finished = false;
   public lastOrderAnnounced = false;
 
-  public player!: PlayerEntity;
+  public players: PlayerEntity[] = [];
   public chef!: ChefEntity;
   public customers: CustomerEntity[] = [];
   public tables: TableRuntime[] = [];
@@ -84,7 +87,6 @@ export class GameEngine {
   public chefOrders: ChefOrder[] = [];
   public effects: FloatingEffect[] = [];
   public metrics: GameMetrics = createEmptyMetrics();
-  public activeHint: InteractHint | null = null;
 
   private keysHeld = new Set<string>();
   private analogX = 0;
@@ -92,14 +94,25 @@ export class GameEngine {
   private nextUid = 1;
   private nextOrderId = 1;
   private nextEffectId = 1;
+  private netSeq = 0;
   private spawnTimer = 3;
   private wasAtCapacity = false;
+  private pendingNetSounds: SoundEffectKey[] = [];
+  private pendingNetToast: string | null = null;
   private toastCallback?: (msg: string) => void;
   private finishCallback?: (result: EvaluationResult) => void;
 
   constructor(sound: SoundEngine) {
     this.map = buildMapData();
     this.sound = sound;
+  }
+
+  public get player(): PlayerEntity {
+    return this.players[0];
+  }
+
+  public get activeHint(): InteractHint | null {
+    return this.players[0]?.activeHint ?? null;
   }
 
   public setCallbacks(
@@ -110,8 +123,39 @@ export class GameEngine {
     this.finishCallback = onFinish;
   }
 
-  public startNewShift(difficultyKey: DifficultyKey, menu: DailyMenu): void {
-    this.difficulty = DIFFICULTIES[difficultyKey];
+  public startNewShift(
+    difficultyKey: DifficultyKey,
+    menu: DailyMenu,
+    activeSlots: PlayerSlot[] = [1]
+  ): void {
+    const baseDiff = DIFFICULTIES[difficultyKey];
+    const pCount = Math.max(1, Math.min(3, activeSlots.length));
+
+    // Gently scale capacity & pacing for 2-3 co-op players (lively yet cozy!)
+    if (pCount === 1) {
+      this.difficulty = { ...baseDiff };
+    } else if (pCount === 2) {
+      this.difficulty = {
+        ...baseDiff,
+        maxConcurrentGuests: Math.min(6, baseDiff.maxConcurrentGuests + 1),
+        spawnIntervalMin: Math.max(9, Math.round(baseDiff.spawnIntervalMin * 0.8)),
+        spawnIntervalMax: Math.max(14, Math.round(baseDiff.spawnIntervalMax * 0.8)),
+        targetServedForS: Math.round(baseDiff.targetServedForS * 1.35),
+        targetServedForA: Math.round(baseDiff.targetServedForA * 1.35),
+        targetServedForB: Math.round(baseDiff.targetServedForB * 1.35),
+      };
+    } else {
+      this.difficulty = {
+        ...baseDiff,
+        maxConcurrentGuests: Math.min(7, baseDiff.maxConcurrentGuests + 2),
+        spawnIntervalMin: Math.max(7, Math.round(baseDiff.spawnIntervalMin * 0.68)),
+        spawnIntervalMax: Math.max(12, Math.round(baseDiff.spawnIntervalMax * 0.68)),
+        targetServedForS: Math.round(baseDiff.targetServedForS * 1.65),
+        targetServedForA: Math.round(baseDiff.targetServedForA * 1.65),
+        targetServedForB: Math.round(baseDiff.targetServedForB * 1.65),
+      };
+    }
+
     this.menu = menu;
     this.elapsedSec = 0;
     this.paused = false;
@@ -122,26 +166,37 @@ export class GameEngine {
     this.nextUid = 1;
     this.nextOrderId = 1;
     this.nextEffectId = 1;
+    this.netSeq = 0;
     this.spawnTimer = this.difficulty.initialSpawnDelay;
     this.wasAtCapacity = false;
     this.analogX = 0;
     this.analogY = 0;
+    this.pendingNetSounds = [];
+    this.pendingNetToast = null;
 
-    this.player = {
-      x: PLAYER_SPAWN.x,
-      y: PLAYER_SPAWN.y,
-      vx: 0,
-      vy: 0,
-      facing: 1,
-      animTime: 0,
-      isMoving: false,
-      carry: { kind: 'empty' },
-      memos: [],
-      path: [],
-      pendingInteractTarget: null,
-      busyAction: null,
-      footstepAccum: 0,
-    };
+    this.players = activeSlots.map((slot) => {
+      const sp = PLAYER_SPAWNS[slot];
+      return {
+        slot,
+        active: true,
+        x: sp.x,
+        y: sp.y,
+        vx: 0,
+        vy: 0,
+        inputX: 0,
+        inputY: 0,
+        facing: 1,
+        animTime: 0,
+        isMoving: false,
+        carry: { kind: 'empty' },
+        memos: [],
+        path: [],
+        pendingInteractTarget: null,
+        busyAction: null,
+        activeHint: null,
+        footstepAccum: 0,
+      };
+    });
 
     this.chef = {
       x: CHEF_HOME.x,
@@ -153,7 +208,7 @@ export class GameEngine {
       activeCustomerUid: null,
       actionTimer: 0,
       animTime: 0,
-      bubbleText: '今日もまめに頑張るにゃ！',
+      bubbleText: pCount > 1 ? `みんなで頑張るにゃ！(${pCount}人)` : '今日もまめに頑張るにゃ！',
       bubbleTimer: 3.5,
     };
 
@@ -171,7 +226,57 @@ export class GameEngine {
       hasServedMeal: false,
       servedMenuChoice: null,
     }));
-    this.activeHint = null;
+  }
+
+  public getPlayerBySlot(slot: PlayerSlot): PlayerEntity | undefined {
+    return this.players.find((p) => p.slot === slot && p.active);
+  }
+
+  /** Mid-game guest disconnect: safely release carried ready tray so team can keep playing! */
+  public removeGuestPlayer(slot: PlayerSlot): void {
+    const p = this.players.find((pl) => pl.slot === slot);
+    if (!p || !p.active) return;
+
+    // If disconnecting guest was holding a ready meal tray, return it to a free prep counter slot!
+    if (p.carry.kind === 'tray_ready') {
+      const used = new Set(this.trays.map((t) => t.slotId));
+      const freeSlot = TRAY_SLOTS.find((s) => !used.has(s.slotId));
+      if (freeSlot) {
+        const lunch = p.carry.menuChoice === 'A' ? this.menu.lunchA : this.menu.lunchB;
+        this.trays.push({
+          slotId: freeSlot.slotId,
+          tableId: p.carry.tableId,
+          menuChoice: p.carry.menuChoice,
+          requiredSide: lunch.sideType,
+          sideState: lunch.sideType === 'salad' ? 'salad_dressed' : 'kobachi_done',
+          hasSoup: true,
+          hasMain: true,
+          dressingProgress: 1,
+          createdAt: this.elapsedSec,
+          completedAt: this.elapsedSec,
+        });
+      }
+    }
+
+    // If disconnecting guest had order memos in pocket, relay them directly to Chef so guests don't wait forever!
+    if (p.memos.length > 0) {
+      for (const memo of p.memos) {
+        this.chefOrders.push({
+          orderId: this.nextOrderId++,
+          tableId: memo.tableId,
+          menuChoice: memo.menuChoice,
+          status: 'queued',
+          cookProgress: 0,
+          receivedAt: this.elapsedSec,
+        });
+      }
+      p.memos = [];
+    }
+
+    p.carry = { kind: 'empty' };
+    p.busyAction = null;
+    p.active = false;
+    this.emitToast(`👋 ${slot}P が退出しました（残りのメンバーで営業を続けます！）`);
   }
 
   public setKeyState(code: string, down: boolean): void {
@@ -185,6 +290,13 @@ export class GameEngine {
   public setAnalogInput(x: number, y: number): void {
     this.analogX = x;
     this.analogY = y;
+  }
+
+  public setRemotePlayerInput(slot: PlayerSlot, ix: number, iy: number): void {
+    const p = this.getPlayerBySlot(slot);
+    if (!p) return;
+    p.inputX = Math.max(-1, Math.min(1, ix));
+    p.inputY = Math.max(-1, Math.min(1, iy));
   }
 
   public clearKeys(): void {
@@ -202,13 +314,12 @@ export class GameEngine {
     this.finished = true;
     this.paused = false;
     const result = evaluateShift(this.metrics, this.difficulty);
-    this.sound.play('resultFanfare');
+    this.emitSound('resultFanfare');
     this.finishCallback?.(result);
     return result;
   }
 
   public getClockText(): string {
-    // 11:30 -> 14:00 (150 in-game minutes across 300 real seconds)
     const ratio = Math.max(0, Math.min(1, this.elapsedSec / SHIFT_DURATION_SECONDS));
     const totalMinutes = 11 * 60 + 30 + Math.floor(ratio * 150);
     const h = Math.floor(totalMinutes / 60);
@@ -216,8 +327,9 @@ export class GameEngine {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   }
 
-  public getSnapshot(): GameSnapshot {
+  public getSnapshot(viewerSlot: PlayerSlot = 1): GameSnapshot {
     const remainingSec = Math.max(0, SHIFT_DURATION_SECONDS - this.elapsedSec);
+    const viewer = this.getPlayerBySlot(viewerSlot) ?? this.players[0];
     return {
       elapsedSec: this.elapsedSec,
       remainingSec,
@@ -227,7 +339,8 @@ export class GameEngine {
       finished: this.finished,
       difficulty: this.difficulty,
       menu: this.menu,
-      player: this.player,
+      player: viewer,
+      players: this.players.filter((p) => p.active),
       chef: this.chef,
       customers: this.customers,
       tables: this.tables,
@@ -235,63 +348,146 @@ export class GameEngine {
       chefOrders: this.chefOrders,
       effects: this.effects,
       metrics: this.metrics,
-      activeHint: this.activeHint,
+      activeHint: viewer?.activeHint ?? null,
     };
   }
 
-  /**
-   * Primary keyboard interact trigger (Space / Enter)
-   */
-  public triggerKeyboardInteract(): void {
-    if (this.paused || this.finished) return;
-    if (this.player.busyAction) return;
+  /** Lightweight ~20Hz host-to-guest snapshot builder */
+  public buildNetSnapshot(): NetWorldSnapshot {
+    const remainingSec = Math.max(0, SHIFT_DURATION_SECONDS - this.elapsedSec);
+    const sounds = this.pendingNetSounds.splice(0, this.pendingNetSounds.length);
+    const toast = this.pendingNetToast;
+    this.pendingNetToast = null;
 
-    const hint = this.computeNearestInteractHint();
-    if (!hint) return;
-    this.executeInteraction(hint.target);
+    return {
+      seq: ++this.netSeq,
+      elapsedSec: Number(this.elapsedSec.toFixed(2)),
+      remainingSec: Number(remainingSec.toFixed(2)),
+      clockText: this.getClockText(),
+      isLastOrder: remainingSec <= LAST_ORDER_REMAINING_SECONDS,
+      paused: this.paused,
+      finished: this.finished,
+      mealsServed: this.metrics.mealsServed,
+      checkoutsCompleted: this.metrics.checkoutsCompleted,
+      players: this.players
+        .filter((p) => p.active)
+        .map((p) => ({
+          slot: p.slot,
+          active: p.active,
+          x: Number(p.x.toFixed(3)),
+          y: Number(p.y.toFixed(3)),
+          facing: p.facing,
+          isMoving: p.isMoving,
+          animTime: Number(p.animTime.toFixed(2)),
+          carry: p.carry,
+          memos: p.memos,
+          busyAction: p.busyAction,
+          activeHint: p.activeHint,
+        })),
+      chef: {
+        x: Number(this.chef.x.toFixed(3)),
+        y: Number(this.chef.y.toFixed(3)),
+        facing: this.chef.facing,
+        state: this.chef.state,
+        animTime: Number(this.chef.animTime.toFixed(2)),
+        bubbleText: this.chef.bubbleText,
+        isWalking: this.chef.path.length > 0,
+      },
+      customers: this.customers.map((c) => ({
+        uid: c.uid,
+        catId: c.catId,
+        tableId: c.tableId,
+        x: Number(c.x.toFixed(3)),
+        y: Number(c.y.toFixed(3)),
+        facing: c.facing,
+        state: c.state,
+        menuChoice: c.menuChoice,
+        stateTimer: Number(c.stateTimer.toFixed(2)),
+        animTime: Number(c.animTime.toFixed(2)),
+        bubbleText: c.bubbleText,
+        isWalking: c.path.length > 0,
+      })),
+      tables: this.tables,
+      trays: this.trays,
+      chefOrders: this.chefOrders,
+      effects: this.effects,
+      sounds,
+      toast,
+    };
   }
 
-  /**
-   * Mouse / Touch click on tile coordinates (world float x, y)
-   */
-  public handleMapClick(worldX: number, worldY: number): void {
-    if (this.paused || this.finished) return;
-    this.sound.unlock();
+  private emitSound(key: SoundEffectKey): void {
+    this.sound.play(key);
+    if (key !== 'footstep' && this.pendingNetSounds.length < 8) {
+      this.pendingNetSounds.push(key);
+    }
+  }
 
-    // Cancel current busy action if player clicks elsewhere
-    if (this.player.busyAction) {
-      this.player.busyAction = null;
+  private emitToast(msg: string): void {
+    this.toastCallback?.(msg);
+    this.pendingNetToast = msg;
+  }
+
+  /** Local 1P keyboard / action button trigger */
+  public triggerKeyboardInteract(): void {
+    this.triggerPlayerInteract(1);
+  }
+
+  /** Any player (1P / 2P / 3P) interact trigger */
+  public triggerPlayerInteract(slot: PlayerSlot): void {
+    if (this.paused || this.finished) return;
+    const p = this.getPlayerBySlot(slot);
+    if (!p || p.busyAction) return;
+
+    const hint = this.computeNearestInteractHint(p);
+    if (!hint) return;
+    this.executeInteraction(p, hint.target);
+  }
+
+  /** Local 1P map click */
+  public handleMapClick(worldX: number, worldY: number): void {
+    this.sound.unlock();
+    this.handlePlayerMapClick(1, worldX, worldY);
+  }
+
+  /** Any player (1P / 2P / 3P) map tap/click */
+  public handlePlayerMapClick(slot: PlayerSlot, worldX: number, worldY: number): void {
+    if (this.paused || this.finished) return;
+    const p = this.getPlayerBySlot(slot);
+    if (!p) return;
+
+    if (p.busyAction) {
+      p.busyAction = null;
     }
 
     const tx = Math.floor(worldX);
     const ty = Math.floor(worldY);
     if (tx < 0 || ty < 0 || tx >= MAP_COLS || ty >= MAP_ROWS) return;
 
-    // 1. Check if clicking near Chef (with memos, or general greet)
+    // 1. Clicking near Chef with memos
     const distChef = Math.hypot(worldX - (this.chef.x + 0.5), worldY - (this.chef.y + 0.5));
-    if (distChef <= 1.25 && this.player.memos.length > 0) {
+    if (distChef <= 1.25 && p.memos.length > 0) {
       const target: PendingTarget = { kind: 'chef' };
-      if (Math.hypot(this.player.x - this.chef.x, this.player.y - this.chef.y) <= 2.6) {
-        this.executeInteraction(target);
+      if (Math.hypot(p.x - this.chef.x, p.y - this.chef.y) <= 2.6) {
+        this.executeInteraction(p, target);
       } else {
         const chefTile = { x: Math.round(this.chef.x), y: Math.round(this.chef.y) };
-        const path = findPath(this.map.solid, this.player, chefTile);
-        this.player.path = path;
-        this.player.pendingInteractTarget = target;
+        p.path = findPath(this.map.solid, p, chefTile);
+        p.pendingInteractTarget = target;
       }
       return;
     }
 
-    // 2. Check if clicking a specific tray slot on the prep counters
-    for (const slot of TRAY_SLOTS) {
-      if (Math.hypot(worldX - (slot.x + 0.5), worldY - (slot.y + 0.5)) <= 0.85) {
-        const stId = slot.slotId <= 4 ? 'prep_upper' : 'prep_lower';
-        this.walkAndInteract({ kind: 'station', stationId: stId, slotId: slot.slotId }, slot.interactTiles);
+    // 2. Clicking a specific tray slot on prep counters
+    for (const sl of TRAY_SLOTS) {
+      if (Math.hypot(worldX - (sl.x + 0.5), worldY - (sl.y + 0.5)) <= 0.85) {
+        const stId = sl.slotId <= 4 ? 'prep_upper' : 'prep_lower';
+        this.walkAndInteract(p, { kind: 'station', stationId: stId, slotId: sl.slotId }, sl.interactTiles);
         return;
       }
     }
 
-    // 3. Check if clicking a Table (or seated customer on that table)
+    // 3. Clicking a Table or seated customer
     for (const tbl of TABLES) {
       const inTable =
         worldX >= tbl.x - 0.3 &&
@@ -303,12 +499,12 @@ export class GameEngine {
         occupant &&
         Math.hypot(worldX - (occupant.x + 0.5), worldY - (occupant.y + 0.4)) <= 1.0;
       if (inTable || inCust) {
-        this.walkAndInteract({ kind: 'table', tableId: tbl.id }, tbl.interactTiles);
+        this.walkAndInteract(p, { kind: 'table', tableId: tbl.id }, tbl.interactTiles);
         return;
       }
     }
 
-    // 4. Check if clicking an interactive Station
+    // 4. Clicking an interactive Station
     for (const st of STATIONS) {
       if (
         st.type !== 'stove' &&
@@ -320,41 +516,33 @@ export class GameEngine {
         worldY >= st.y - 0.15 &&
         worldY <= st.y + st.h + 0.15
       ) {
-        this.walkAndInteract({ kind: 'station', stationId: st.id }, st.interactTiles);
+        this.walkAndInteract(p, { kind: 'station', stationId: st.id }, st.interactTiles);
         return;
       }
     }
 
-    // 5. Otherwise walk to clicked floor tile
-    if (isWalkableTile(this.map.solid, tx, ty)) {
-      this.player.path = findPath(this.map.solid, this.player, { x: tx, y: ty });
-      this.player.pendingInteractTarget = null;
-    } else {
-      // Walk to closest walkable tile near click
-      this.player.path = findPath(this.map.solid, this.player, { x: tx, y: ty });
-      this.player.pendingInteractTarget = null;
-    }
+    // 5. Walk to clicked floor tile
+    p.path = findPath(this.map.solid, p, { x: tx, y: ty });
+    p.pendingInteractTarget = null;
   }
 
-  private walkAndInteract(target: PendingTarget, interactTiles: GridPoint[]): void {
-    // Already close enough?
+  private walkAndInteract(p: PlayerEntity, target: PendingTarget, interactTiles: GridPoint[]): void {
     const closest = interactTiles.reduce(
-      (best, p) => {
-        const d = Math.hypot(this.player.x - p.x, this.player.y - p.y);
-        return d < best.d ? { d, p } : best;
+      (best, pt) => {
+        const d = Math.hypot(p.x - pt.x, p.y - pt.y);
+        return d < best.d ? { d, pt } : best;
       },
-      { d: Infinity, p: interactTiles[0] }
+      { d: Infinity, pt: interactTiles[0] }
     );
-    if (closest.d <= 1.05) {
-      this.player.path = [];
-      this.player.pendingInteractTarget = null;
-      this.executeInteraction(target);
+    if (closest.d <= 1.1) {
+      p.path = [];
+      p.pendingInteractTarget = null;
+      this.executeInteraction(p, target);
       return;
     }
 
-    const path = findBestPathToAny(this.map.solid, this.player, interactTiles);
-    this.player.path = path;
-    this.player.pendingInteractTarget = target;
+    p.path = findBestPathToAny(this.map.solid, p, interactTiles);
+    p.pendingInteractTarget = target;
   }
 
   public update(dtRaw: number): void {
@@ -363,14 +551,12 @@ export class GameEngine {
 
     this.elapsedSec += dt;
 
-    // Last order toast
     const remaining = SHIFT_DURATION_SECONDS - this.elapsedSec;
     if (!this.lastOrderAnnounced && remaining <= LAST_ORDER_REMAINING_SECONDS) {
       this.lastOrderAnnounced = true;
-      this.toastCallback?.('🔔 ラストオーダーのお時間です！いま店内にいるお客さんを最後までおもてなししよう');
+      this.emitToast('🔔 ラストオーダーのお時間です！いま店内にいるお客さんを最後までおもてなししよう');
     }
 
-    // Shift complete at 5:00
     if (this.elapsedSec >= SHIFT_DURATION_SECONDS) {
       this.elapsedSec = SHIFT_DURATION_SECONDS;
       this.finishShiftNow();
@@ -378,11 +564,19 @@ export class GameEngine {
     }
 
     this.updateSpawner(dt);
-    this.updatePlayer(dt);
+    for (const p of this.players) {
+      if (p.active) {
+        this.updateSinglePlayer(p, dt);
+      }
+    }
     this.updateChef(dt);
     this.updateCustomers(dt);
     this.updateEffects(dt);
-    this.activeHint = this.computeNearestInteractHint();
+    for (const p of this.players) {
+      if (p.active) {
+        p.activeHint = this.computeNearestInteractHint(p);
+      }
+    }
   }
 
   private updateSpawner(dt: number): void {
@@ -392,7 +586,6 @@ export class GameEngine {
     const activeGuests = this.customers.filter((c) => c.state !== 'leaving').length;
     const freeTables = this.tables.filter((t) => t.occupantUid === null && !t.dirty);
 
-    // 上限人数または満席のときは新規来店を止め、空きが出たあとに一呼吸おいて来店させる
     if (activeGuests >= this.difficulty.maxConcurrentGuests || freeTables.length === 0) {
       this.wasAtCapacity = true;
       return;
@@ -400,13 +593,11 @@ export class GameEngine {
 
     if (this.wasAtCapacity) {
       this.wasAtCapacity = false;
-      // 席が空いたらすぐ押し寄せず、7〜11秒ほどゆったり間を空ける
-      this.spawnTimer = Math.max(this.spawnTimer, 7 + Math.random() * 4);
+      this.spawnTimer = Math.max(this.spawnTimer, 6.5 + Math.random() * 4);
     }
 
-    // 営業が進んで店内が完全に空っぽになった場合のみ待ち時間をやや短縮（序盤はゆったり維持）
     if (activeGuests === 0 && this.metrics.totalGuestsArrived > 0 && this.spawnTimer > 7.5) {
-      this.spawnTimer = 6.5;
+      this.spawnTimer = 6.0;
     }
 
     this.spawnTimer -= dt;
@@ -415,13 +606,11 @@ export class GameEngine {
     const chosenTableRt = freeTables[Math.floor(Math.random() * freeTables.length)];
     const tableDef = TABLES.find((t) => t.id === chosenTableRt.tableId)!;
 
-    // Pick a cat species preferring ones not currently in the restaurant
     const presentIds = new Set(this.customers.map((c) => c.catId));
     const freshCats = CUSTOMER_CATS.filter((c) => !presentIds.has(c.id));
     const pool = freshCats.length > 0 ? freshCats : CUSTOMER_CATS;
     const cat = pool[Math.floor(Math.random() * pool.length)];
 
-    // Pick a nice seat on this table
     const seatIndex =
       Math.random() < 0.65
         ? tableDef.primarySeatIndex
@@ -462,31 +651,33 @@ export class GameEngine {
     chosenTableRt.occupantUid = cust.uid;
     this.customers.push(cust);
     this.metrics.totalGuestsArrived++;
-    this.sound.play('doorbell');
+    this.emitSound('doorbell');
 
-    // Relaxed full spawn interval (最初のお客さんは1組だけゆっくり来店し、次もしっかり間隔を空ける)
     const minI = this.difficulty.spawnIntervalMin;
     const maxI = this.difficulty.spawnIntervalMax;
     this.spawnTimer = minI + Math.random() * (maxI - minI);
   }
 
-  private updatePlayer(dt: number): void {
-    const p = this.player;
-
-    // Keyboard + Virtual Joystick analog movement vector
+  private updateSinglePlayer(p: PlayerEntity, dt: number): void {
     let kx = 0;
     let ky = 0;
-    if (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) ky -= 1;
-    if (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown')) ky += 1;
-    if (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft')) kx -= 1;
-    if (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight')) kx += 1;
 
-    if (kx === 0 && ky === 0 && (Math.abs(this.analogX) > 0.12 || Math.abs(this.analogY) > 0.12)) {
-      kx = this.analogX;
-      ky = this.analogY;
+    if (p.slot === 1) {
+      if (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) ky -= 1;
+      if (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown')) ky += 1;
+      if (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft')) kx -= 1;
+      if (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight')) kx += 1;
+      if (kx === 0 && ky === 0 && (Math.abs(this.analogX) > 0.12 || Math.abs(this.analogY) > 0.12)) {
+        kx = this.analogX;
+        ky = this.analogY;
+      }
+    } else {
+      if (Math.abs(p.inputX) > 0.12 || Math.abs(p.inputY) > 0.12) {
+        kx = p.inputX;
+        ky = p.inputY;
+      }
     }
 
-    // If keyboard or joystick movement starts, cancel click-path & busy action
     if (kx !== 0 || ky !== 0) {
       p.path = [];
       p.pendingInteractTarget = null;
@@ -495,32 +686,31 @@ export class GameEngine {
       }
     }
 
-    // Handle active timed action (dressing / washing / pouring tea / ladling soup)
     if (p.busyAction) {
       p.isMoving = false;
       p.animTime += dt * 4;
       p.busyAction.progress += dt / p.busyAction.duration;
       if (p.busyAction.kind === 'dressing' && Math.random() < dt * 7) {
-        this.sound.play('dressing');
+        this.emitSound('dressing');
       } else if (p.busyAction.kind === 'washing' && Math.random() < dt * 5) {
-        this.sound.play('wash');
+        this.emitSound('wash');
       }
       if (p.busyAction.progress >= 1) {
         const done = p.busyAction;
         p.busyAction = null;
-        this.completeBusyAction(done);
+        this.completeBusyAction(p, done);
       }
       return;
     }
 
-    const moveSpeed = 5.6; // tiles per second (snappy yet cozy)
+    const moveSpeed = 5.6;
 
     if (kx !== 0 || ky !== 0) {
       const len = Math.hypot(kx, ky);
       const mag = Math.min(1, len);
       const dx = (kx / len) * moveSpeed * mag * dt;
       const dy = (ky / len) * moveSpeed * mag * dt;
-      this.movePlayerWithCollision(dx, dy);
+      this.movePlayerWithCollision(p, dx, dy);
       p.isMoving = true;
       if (kx < -0.05) p.facing = -1;
       if (kx > 0.05) p.facing = 1;
@@ -544,7 +734,7 @@ export class GameEngine {
       if (p.path.length === 0 && p.pendingInteractTarget) {
         const target = p.pendingInteractTarget;
         p.pendingInteractTarget = null;
-        this.executeInteraction(target);
+        this.executeInteraction(p, target);
       }
     } else {
       p.isMoving = false;
@@ -555,7 +745,7 @@ export class GameEngine {
       p.footstepAccum += dt;
       if (p.footstepAccum >= 0.28) {
         p.footstepAccum = 0;
-        this.sound.play('footstep');
+        if (p.slot === 1) this.sound.play('footstep');
       }
     } else {
       p.animTime += dt * 2.2;
@@ -563,12 +753,9 @@ export class GameEngine {
     }
   }
 
-  private movePlayerWithCollision(dx: number, dy: number): void {
-    const p = this.player;
+  private movePlayerWithCollision(p: PlayerEntity, dx: number, dy: number): void {
     const radius = 0.34;
-
     const canStandAt = (nx: number, ny: number): boolean => {
-      // Check 4 corners of collision circle around tile center (nx + 0.5, ny + 0.5)
       const cx = nx + 0.5;
       const cy = ny + 0.5;
       const pts = [
@@ -578,9 +765,7 @@ export class GameEngine {
         [cx + radius, cy + radius],
       ];
       for (const [px, py] of pts) {
-        const tx = Math.floor(px);
-        const ty = Math.floor(py);
-        if (!isWalkableTile(this.map.solid, tx, ty)) return false;
+        if (!isWalkableTile(this.map.solid, Math.floor(px), Math.floor(py))) return false;
       }
       return true;
     };
@@ -593,8 +778,10 @@ export class GameEngine {
     }
   }
 
-  private completeBusyAction(action: NonNullable<PlayerEntity['busyAction']>): void {
-    const p = this.player;
+  private completeBusyAction(
+    p: PlayerEntity,
+    action: NonNullable<PlayerEntity['busyAction']>
+  ): void {
     if (action.kind === 'pouring_tea') {
       p.carry = { kind: 'tea' };
       this.spawnEffect(p.x + 0.5, p.y, '🍵 お茶OK!', '#6f9c58');
@@ -608,7 +795,7 @@ export class GameEngine {
         tray.dressingProgress = 1;
         this.metrics.dressingsCompleted++;
         this.metrics.prepCorrectSteps++;
-        this.sound.play('serve');
+        this.emitSound('serve');
         this.spawnEffect(action.x, action.y, '🥗 ドレッシング完了✨', '#60994e');
         this.checkTrayCompleted(tray);
       }
@@ -619,22 +806,19 @@ export class GameEngine {
           tableId: p.carry.tableId,
           dirtySince: p.carry.dirtySince,
         };
-        this.sound.play('cupboardStore');
+        this.emitSound('cupboardStore');
         this.spawnEffect(action.x, action.y, '🫧 ピカピカ！戸棚へ', '#3b95c2');
       }
     }
   }
 
-  private executeInteraction(target: PendingTarget): void {
-    const p = this.player;
-
+  private executeInteraction(p: PlayerEntity, target: PendingTarget): void {
     if (target.kind === 'chef') {
-      this.interactWithChef();
+      this.interactWithChef(p);
       return;
     }
-
     if (target.kind === 'table') {
-      this.interactWithTable(target.tableId);
+      this.interactWithTable(p, target.tableId);
       return;
     }
 
@@ -645,10 +829,10 @@ export class GameEngine {
       case 'tea_station': {
         if (p.carry.kind === 'tea') {
           p.carry = { kind: 'empty' };
-          this.sound.play('trayPlace');
+          this.emitSound('trayPlace');
           this.spawnEffect(st.x + st.w / 2, st.y, '🍵 湯呑みを戻したよ', '#7b6b58');
         } else if (p.carry.kind === 'empty') {
-          this.sound.play('teaPour');
+          this.emitSound('teaPour');
           p.busyAction = {
             kind: 'pouring_tea',
             targetId: st.id,
@@ -658,7 +842,7 @@ export class GameEngine {
             y: st.y,
           };
         } else {
-          this.sound.play('errorSoft');
+          this.emitSound('errorSoft');
           this.spawnEffect(p.x + 0.5, p.y - 0.3, '先に持ち物を置こうにゃ', '#b4654a');
         }
         break;
@@ -667,7 +851,7 @@ export class GameEngine {
       case 'fridge': {
         if (p.carry.kind === 'side') {
           p.carry = { kind: 'empty' };
-          this.sound.play('fridgeOpen');
+          this.emitSound('fridgeOpen');
           this.spawnEffect(st.x + 1, st.y, '副菜を冷蔵庫へ戻したよ', '#5c8aa6');
         } else if (p.carry.kind === 'empty') {
           const pickedSide = this.decideFridgeSide(st);
@@ -680,7 +864,7 @@ export class GameEngine {
                 ? this.menu.lunchA.sideShort
                 : this.menu.lunchB.sideShort;
           p.carry = { kind: 'side', sideType: pickedSide, label };
-          this.sound.play('fridgeOpen');
+          this.emitSound('fridgeOpen');
           this.spawnEffect(
             st.x + 1,
             st.y,
@@ -688,7 +872,7 @@ export class GameEngine {
             pickedSide === 'salad' ? '#5e994c' : '#9c6c40'
           );
         } else {
-          this.sound.play('errorSoft');
+          this.emitSound('errorSoft');
           this.spawnEffect(p.x + 0.5, p.y - 0.3, 'てぶらで冷蔵庫を開けようにゃ', '#b4654a');
         }
         break;
@@ -699,10 +883,10 @@ export class GameEngine {
         const sy = st.y + st.h / 2;
         if (p.carry.kind === 'soup') {
           p.carry = { kind: 'empty' };
-          this.sound.play('soupLadle');
+          this.emitSound('soupLadle');
           this.spawnEffect(sx, sy, 'スープを戻したよ', '#8a6c4e');
         } else if (p.carry.kind === 'empty') {
-          this.sound.play('soupLadle');
+          this.emitSound('soupLadle');
           p.busyAction = {
             kind: 'ladling_soup',
             targetId: st.id,
@@ -712,20 +896,20 @@ export class GameEngine {
             y: sy,
           };
         } else {
-          this.sound.play('errorSoft');
+          this.emitSound('errorSoft');
           this.spawnEffect(p.x + 0.5, p.y - 0.3, 'てぶらでスープをよそおうにゃ', '#b4654a');
         }
         break;
       }
 
       case 'prep_counter': {
-        this.interactWithPrepCounter(st, target.slotId);
+        this.interactWithPrepCounter(p, st, target.slotId);
         break;
       }
 
       case 'sink': {
         if (p.carry.kind === 'dirty_dishes') {
-          this.sound.play('wash');
+          this.emitSound('wash');
           p.busyAction = {
             kind: 'washing',
             targetId: st.id,
@@ -735,7 +919,7 @@ export class GameEngine {
             y: st.y + 0.5,
           };
         } else {
-          this.sound.play('errorSoft');
+          this.emitSound('errorSoft');
           this.spawnEffect(st.x + 0.5, st.y, '下げた食器をここで洗うよ🫧', '#4e8ea8');
         }
         break;
@@ -747,10 +931,10 @@ export class GameEngine {
           this.metrics.cleanupTimes.push(cleanDuration);
           this.metrics.cleanupCyclesCompleted++;
           p.carry = { kind: 'empty' };
-          this.sound.play('cupboardStore');
+          this.emitSound('cupboardStore');
           this.spawnEffect(st.x + 0.5, st.y + 1, '✨ 食器を収納！', '#4f9468');
         } else if (p.carry.kind === 'dirty_dishes') {
-          this.sound.play('errorSoft');
+          this.emitSound('errorSoft');
           this.spawnEffect(st.x + 0.5, st.y + 1, '先に洗い場で洗おうにゃ🫧', '#4e8ea8');
         } else {
           this.spawnEffect(st.x + 0.5, st.y + 1, '洗った食器を戻す戸棚だよ', '#7b6b58');
@@ -764,11 +948,9 @@ export class GameEngine {
     if (st.fridgeKind === 'salad') return 'salad';
     if (st.fridgeKind === 'kobachi') return 'kobachi';
 
-    // Smart auto fridge: check active trays needing side first
     const needingSideTray = this.trays.find((t) => t.sideState === 'none');
     if (needingSideTray) return needingSideTray.requiredSide;
 
-    // Next check chef orders without trays yet
     const openOrder = this.chefOrders.find(
       (o) => !this.trays.some((t) => t.tableId === o.tableId) && o.status !== 'plated'
     );
@@ -781,8 +963,7 @@ export class GameEngine {
     return this.menu.lunchA.sideType;
   }
 
-  private interactWithChef(): void {
-    const p = this.player;
+  private interactWithChef(p: PlayerEntity): void {
     if (p.memos.length === 0) {
       this.chef.bubbleText = '注文が入ったら教えてにゃ！';
       this.chef.bubbleTimer = 2.0;
@@ -804,21 +985,20 @@ export class GameEngine {
       });
     }
     p.memos = [];
-    this.sound.play('get');
+    this.emitSound('get');
     this.chef.bubbleText = count > 1 ? `${count}品あいよっ！任せてにゃ！` : 'あいよっ！すぐ焼くにゃ！';
     this.chef.bubbleTimer = 2.6;
     this.spawnEffect(this.chef.x + 0.5, this.chef.y - 0.2, `📝 注文${count}件伝達！`, '#c96f32');
   }
 
-  private interactWithTable(tableId: number): void {
-    const p = this.player;
+  private interactWithTable(p: PlayerEntity, tableId: number): void {
     const tblRt = this.tables.find((t) => t.tableId === tableId);
     const tblDef = TABLES.find((t) => t.id === tableId);
     if (!tblRt || !tblDef) return;
 
     const cust = this.getTableCustomer(tableId);
 
-    // 1. Wake up sleeping or playing cat!
+    // 1. Wake up sleeping or playing cat
     if (cust && (cust.state === 'sleeping' || cust.state === 'playing')) {
       cust.state = 'waking_up';
       cust.stateTimer = 0.45;
@@ -826,12 +1006,12 @@ export class GameEngine {
       cust.bubbleText = 'はっ！';
       cust.bubbleTimer = 1.0;
       this.metrics.wakeCount++;
-      this.sound.play('catWake');
+      this.emitSound('catWake');
       this.spawnEffect(cust.x + 0.5, cust.y - 0.3, 'はっ！🐱', '#d4822a');
       return;
     }
 
-    // 2. Serve tea to waiting_tea customer
+    // 2. Serve tea
     if (cust && cust.state === 'waiting_tea') {
       if (p.carry.kind === 'tea') {
         p.carry = { kind: 'empty' };
@@ -843,22 +1023,17 @@ export class GameEngine {
         cust.idleTimer = 0;
         cust.bubbleText = 'お茶ありがとう♪';
         cust.bubbleTimer = 1.4;
-        this.sound.play('get');
+        this.emitSound('get');
         this.spawnEffect(tblDef.x + tblDef.w / 2, tblDef.y, '🍵 お茶提供！', '#5d9149');
         return;
       } else {
-        this.sound.play('errorSoft');
-        this.spawnEffect(
-          tblDef.x + tblDef.w / 2,
-          tblDef.y,
-          '本棚でお茶を注いできてね🍵',
-          '#6a8c4e'
-        );
+        this.emitSound('errorSoft');
+        this.spawnEffect(tblDef.x + tblDef.w / 2, tblDef.y, '本棚でお茶を注いできてね🍵', '#6a8c4e');
         return;
       }
     }
 
-    // 3. Take order from waiting_order customer (works regardless of what is in hands!)
+    // 3. Take order
     if (cust && cust.state === 'waiting_order' && cust.menuChoice) {
       cust.orderTakenAt = this.elapsedSec;
       cust.state = 'waiting_food';
@@ -872,7 +1047,7 @@ export class GameEngine {
         takenAt: this.elapsedSec,
         readyToOrderAt: cust.orderReadyAt || this.elapsedSec,
       });
-      this.sound.play('get');
+      this.emitSound('get');
       this.spawnEffect(
         tblDef.x + tblDef.w / 2,
         tblDef.y,
@@ -882,7 +1057,7 @@ export class GameEngine {
       return;
     }
 
-    // 4. Deliver ready tray to waiting_food customer
+    // 4. Deliver ready meal tray
     if (cust && cust.state === 'waiting_food') {
       if (p.carry.kind === 'tray_ready') {
         if (p.carry.tableId === tableId) {
@@ -904,13 +1079,13 @@ export class GameEngine {
             profile.happyLines[Math.floor(Math.random() * profile.happyLines.length)] ??
             'おいしそうにゃ〜♪';
           cust.bubbleTimer = 3.0;
-          this.sound.play('serve');
+          this.emitSound('serve');
           this.spawnEffect(tblDef.x + tblDef.w / 2, tblDef.y, '🍽️ 配膳完了✨', '#d4822a');
           return;
         } else {
           const carryTableId = p.carry.tableId;
           const rightBadge = TABLES.find((t) => t.id === carryTableId)?.badge ?? '';
-          this.sound.play('errorSoft');
+          this.emitSound('errorSoft');
           this.spawnEffect(
             tblDef.x + tblDef.w / 2,
             tblDef.y,
@@ -922,7 +1097,7 @@ export class GameEngine {
       }
     }
 
-    // 5. Clear dirty dishes from empty table
+    // 5. Clear dirty dishes
     if (tblRt.dirty && tblRt.occupantUid === null) {
       if (p.carry.kind === 'empty') {
         tblRt.dirty = false;
@@ -930,17 +1105,16 @@ export class GameEngine {
         tblRt.hasServedMeal = false;
         tblRt.servedMenuChoice = null;
         p.carry = { kind: 'dirty_dishes', tableId, dirtySince: tblRt.dirtySince };
-        this.sound.play('trayPlace');
+        this.emitSound('trayPlace');
         this.spawnEffect(tblDef.x + tblDef.w / 2, tblDef.y, '🍽️ 食器を下げたよ', '#5c7c99');
       } else {
-        this.sound.play('errorSoft');
+        this.emitSound('errorSoft');
         this.spawnEffect(tblDef.x + tblDef.w / 2, tblDef.y, 'てぶらで片付けようにゃ', '#b85c44');
       }
     }
   }
 
-  private interactWithPrepCounter(st: StationDef, specificSlotId?: number): void {
-    const p = this.player;
+  private interactWithPrepCounter(p: PlayerEntity, st: StationDef, specificSlotId?: number): void {
     const allowedSlots = st.traySlotIds ?? TRAY_SLOTS.map((s) => s.slotId);
 
     const findRelevantTray = (predicate: (t: KitchenTray) => boolean): KitchenTray | undefined => {
@@ -948,16 +1122,14 @@ export class GameEngine {
         const exact = this.trays.find((t) => t.slotId === specificSlotId && predicate(t));
         if (exact) return exact;
       }
-      // Prefer trays on THIS counter, sorted by nearest to player
       const onThis = this.trays
         .filter((t) => allowedSlots.includes(t.slotId) && predicate(t))
-        .sort((a, b) => this.distToSlot(a.slotId) - this.distToSlot(b.slotId));
+        .sort((a, b) => this.distToSlot(p, a.slotId) - this.distToSlot(p, b.slotId));
       if (onThis.length > 0) return onThis[0];
 
-      // Fallback to any tray on either prep counter
       return this.trays
         .filter(predicate)
-        .sort((a, b) => this.distToSlot(a.slotId) - this.distToSlot(b.slotId))[0];
+        .sort((a, b) => this.distToSlot(p, a.slotId) - this.distToSlot(p, b.slotId))[0];
     };
 
     const pickFreeSlot = (): number | null => {
@@ -972,7 +1144,7 @@ export class GameEngine {
       return null;
     };
 
-    // Case 1: Holding a ready tray -> allow putting it back down safely!
+    // Case 1: Putting ready tray back down temporarily (another teammate can pick it up!)
     if (p.carry.kind === 'tray_ready') {
       const freeSlot = pickFreeSlot();
       if (freeSlot !== null) {
@@ -990,7 +1162,7 @@ export class GameEngine {
           completedAt: this.elapsedSec,
         });
         p.carry = { kind: 'empty' };
-        this.sound.play('trayPlace');
+        this.emitSound('trayPlace');
         this.spawnEffect(p.x + 0.5, p.y - 0.2, 'おぼんを一時置きしたよ', '#7b6b58');
       }
       return;
@@ -999,12 +1171,11 @@ export class GameEngine {
     // Case 2: Holding Side (salad / kobachi)
     if (p.carry.kind === 'side') {
       const sideKind = p.carry.sideType;
-      // Check if player clicked a specific tray with the WRONG requiredSide
       if (specificSlotId !== undefined) {
         const exact = this.trays.find((t) => t.slotId === specificSlotId);
         if (exact && exact.sideState === 'none' && exact.requiredSide !== sideKind) {
           this.metrics.prepMistakes++;
-          this.sound.play('errorSoft');
+          this.emitSound('errorSoft');
           const needText = exact.requiredSide === 'salad' ? 'サラダ' : '小鉢';
           this.spawnEffect(p.x + 0.5, p.y - 0.3, `ここは${needText}の席だよ〜`, '#c26044');
           return;
@@ -1018,7 +1189,7 @@ export class GameEngine {
         matchingTray.sideState = sideKind === 'salad' ? 'salad_undressed' : 'kobachi_done';
         p.carry = { kind: 'empty' };
         this.metrics.prepCorrectSteps++;
-        this.sound.play(sideKind === 'kobachi' ? 'get' : 'trayPlace');
+        this.emitSound(sideKind === 'kobachi' ? 'get' : 'trayPlace');
         const slot = TRAY_SLOTS[matchingTray.slotId];
         this.spawnEffect(
           slot.x + 0.5,
@@ -1030,7 +1201,6 @@ export class GameEngine {
         return;
       }
 
-      // If no tray is set yet for an active order needing this side, auto-set the tray & place!
       const waitingOrder = this.getOrdersNeedingTray().find((o) => {
         const lunch = o.menuChoice === 'A' ? this.menu.lunchA : this.menu.lunchB;
         return lunch.sideType === sideKind;
@@ -1041,22 +1211,21 @@ export class GameEngine {
           tray.sideState = sideKind === 'salad' ? 'salad_undressed' : 'kobachi_done';
           p.carry = { kind: 'empty' };
           this.metrics.prepCorrectSteps++;
-          this.sound.play('trayPlace');
+          this.emitSound('trayPlace');
           const slot = TRAY_SLOTS[tray.slotId];
           this.spawnEffect(slot.x + 0.5, slot.y, 'おぼん＆副菜セット！', '#5b944b');
           return;
         }
       }
 
-      // Any tray needing the OTHER side?
       const otherTray = this.trays.find((t) => t.sideState === 'none');
       if (otherTray) {
         this.metrics.prepMistakes++;
-        this.sound.play('errorSoft');
+        this.emitSound('errorSoft');
         const needText = otherTray.requiredSide === 'salad' ? 'サラダ' : '小鉢';
         this.spawnEffect(p.x + 0.5, p.y - 0.3, `いま必要なのは${needText}だよ〜`, '#c26044');
       } else {
-        this.sound.play('errorSoft');
+        this.emitSound('errorSoft');
         this.spawnEffect(p.x + 0.5, p.y - 0.3, '副菜をのせるおぼんがないよ（冷蔵庫へ戻せるよ）', '#8c7258');
       }
       return;
@@ -1070,14 +1239,13 @@ export class GameEngine {
         p.carry = { kind: 'empty' };
         this.metrics.prepCorrectSteps++;
         this.metrics.soupsLadled++;
-        this.sound.play('get');
+        this.emitSound('get');
         const slot = TRAY_SLOTS[trayNeedingSoup.slotId];
         this.spawnEffect(slot.x + 0.5, slot.y, '🍲 スープ配置OK!', '#d48635');
         this.checkTrayCompleted(trayNeedingSoup);
         return;
       }
 
-      // Auto-set tray if there's an active order without tray
       const waitingOrder = this.getOrdersNeedingTray()[0];
       if (waitingOrder) {
         const tray = this.createTrayForOrder(waitingOrder, pickFreeSlot());
@@ -1086,21 +1254,20 @@ export class GameEngine {
           p.carry = { kind: 'empty' };
           this.metrics.prepCorrectSteps++;
           this.metrics.soupsLadled++;
-          this.sound.play('soupLadle');
+          this.emitSound('soupLadle');
           const slot = TRAY_SLOTS[tray.slotId];
           this.spawnEffect(slot.x + 0.5, slot.y, 'おぼん＆スープセット！', '#d48635');
           return;
         }
       }
 
-      this.sound.play('errorSoft');
+      this.emitSound('errorSoft');
       this.spawnEffect(p.x + 0.5, p.y - 0.3, 'スープをのせるおぼんがないよ', '#8c7258');
       return;
     }
 
     // Case 4: Empty-handed
     if (p.carry.kind === 'empty') {
-      // 4a. Pick up completed tray!
       const readyTray = findRelevantTray((t) => this.isTrayComplete(t));
       if (readyTray) {
         const idx = this.trays.indexOf(readyTray);
@@ -1110,17 +1277,23 @@ export class GameEngine {
           tableId: readyTray.tableId,
           menuChoice: readyTray.menuChoice,
         };
-        this.sound.play('trayPlace');
+        this.emitSound('trayPlace');
         const badge = TABLES.find((t) => t.id === readyTray.tableId)?.badge ?? '';
         this.spawnEffect(p.x + 0.5, p.y - 0.3, `🍱 ${badge}番席へ配膳！`, '#d4822a');
         return;
       }
 
-      // 4b. Apply dressing to an undressed salad tray!
-      const saladTray = findRelevantTray((t) => t.sideState === 'salad_undressed');
+      const saladTray = findRelevantTray((t) => {
+        if (t.sideState !== 'salad_undressed') return false;
+        // Avoid two players dressing the exact same slot simultaneously
+        const someoneDressing = this.players.some(
+          (pl) => pl.active && pl.busyAction?.kind === 'dressing' && pl.busyAction.slotId === t.slotId
+        );
+        return !someoneDressing;
+      });
       if (saladTray) {
         const slot = TRAY_SLOTS[saladTray.slotId];
-        this.sound.play('dressing');
+        this.emitSound('dressing');
         p.busyAction = {
           kind: 'dressing',
           targetId: st.id,
@@ -1133,12 +1306,11 @@ export class GameEngine {
         return;
       }
 
-      // 4c. Place a new empty tray for an order communicated to Chef!
       const nextOrder = this.getOrdersNeedingTray()[0];
       if (nextOrder) {
         const created = this.createTrayForOrder(nextOrder, pickFreeSlot());
         if (created) {
-          this.sound.play('trayPlace');
+          this.emitSound('trayPlace');
           const badge = TABLES.find((t) => t.id === created.tableId)?.badge ?? '';
           const slot = TRAY_SLOTS[created.slotId];
           this.spawnEffect(slot.x + 0.5, slot.y, `🪵 ${badge}${created.menuChoice} おぼんセット！`, '#9e7040');
@@ -1146,7 +1318,6 @@ export class GameEngine {
         return;
       }
 
-      // Helpful hint if player has un-transmitted memos
       if (p.memos.length > 0) {
         this.spawnEffect(p.x + 0.5, p.y - 0.3, '先に料理長へ注文を伝えようにゃ📝', '#c96f32');
       } else {
@@ -1155,7 +1326,7 @@ export class GameEngine {
       return;
     }
 
-    this.sound.play('errorSoft');
+    this.emitSound('errorSoft');
     this.spawnEffect(p.x + 0.5, p.y - 0.3, 'いまの持ち物はここには置けないにゃ', '#b4654a');
   }
 
@@ -1200,9 +1371,9 @@ export class GameEngine {
     }
   }
 
-  private distToSlot(slotId: number): number {
+  private distToSlot(p: PlayerEntity, slotId: number): number {
     const s = TRAY_SLOTS[slotId];
-    return Math.hypot(this.player.x - s.x, this.player.y - s.y);
+    return Math.hypot(p.x - s.x, p.y - s.y);
   }
 
   private updateChef(dt: number): void {
@@ -1236,7 +1407,6 @@ export class GameEngine {
 
     switch (chef.state) {
       case 'idle': {
-        // Priority 1: Customer waiting at Register Window!
         const waitingReg = this.customers.find((c) => c.state === 'waiting_register');
         if (waitingReg) {
           chef.activeCustomerUid = waitingReg.uid;
@@ -1247,7 +1417,6 @@ export class GameEngine {
           break;
         }
 
-        // Priority 2: Ready main dish whose tray IS placed on the prep counter!
         const readyToPlate = this.chefOrders.find(
           (o) =>
             o.status === 'ready_waiting_tray' &&
@@ -1257,7 +1426,6 @@ export class GameEngine {
           const tray = this.trays.find((t) => t.tableId === readyToPlate.tableId)!;
           const slot = TRAY_SLOTS[tray.slotId];
           chef.activeOrderId = readyToPlate.orderId;
-          // Prefer east side of prep counter (x=18) for clean kitchen flow
           chef.path = findBestPathToAny(this.map.solid, chef, [
             { x: 18, y: slot.y },
             ...slot.interactTiles,
@@ -1268,7 +1436,6 @@ export class GameEngine {
           break;
         }
 
-        // Priority 3: Queued order -> cook at 5-burner stove!
         const queued = this.chefOrders.find((o) => o.status === 'queued');
         if (queued) {
           chef.activeOrderId = queued.orderId;
@@ -1277,7 +1444,6 @@ export class GameEngine {
           break;
         }
 
-        // Return smoothly to home spot if far away
         if (chef.path.length > 0) {
           stepAlongPath();
         } else if (Math.hypot(chef.x - CHEF_HOME.x, chef.y - CHEF_HOME.y) > 1.2) {
@@ -1312,7 +1478,7 @@ export class GameEngine {
           const cust = this.customers.find((c) => c.uid === chef.activeCustomerUid);
           if (cust) {
             this.metrics.checkoutsCompleted++;
-            this.sound.play('registerBell');
+            this.emitSound('registerBell');
             this.spawnEffect(15.5, 20.5, 'チーン♪ 会計完了', '#d9982b');
             cust.state = 'leaving';
             cust.registerQueueSlot = -1;
@@ -1355,7 +1521,7 @@ export class GameEngine {
         if (order.cookProgress >= 1) {
           order.cookProgress = 1;
           order.status = 'ready_waiting_tray';
-          this.sound.play('sizzle');
+          this.emitSound('sizzle');
           const badge = TABLES.find((t) => t.id === order.tableId)?.badge ?? '';
           this.spawnEffect(chef.x + 0.5, chef.y - 0.3, `🍳 ${badge}メイン完成!`, '#d96e2b');
           chef.activeOrderId = null;
@@ -1382,13 +1548,12 @@ export class GameEngine {
             if (tray) {
               tray.hasMain = true;
               order.status = 'plated';
-              this.sound.play('dishReadyBell');
+              this.emitSound('dishReadyBell');
               const slot = TRAY_SLOTS[tray.slotId];
               const badge = TABLES.find((t) => t.id === tray.tableId)?.badge ?? '';
               this.spawnEffect(slot.x + 0.5, slot.y, `🍳 ${badge}メインON!`, '#d97a2b');
               this.checkTrayCompleted(tray);
             }
-            // Remove plated order from active list
             this.chefOrders = this.chefOrders.filter((o) => o.orderId !== order.orderId);
           }
           chef.activeOrderId = null;
@@ -1456,7 +1621,7 @@ export class GameEngine {
             c.idleTimer = 0;
             c.bubbleText = `${c.menuChoice}ランチにするにゃ！`;
             c.bubbleTimer = 2.2;
-            this.sound.play('catMeow');
+            this.emitSound('catMeow');
           }
           break;
         }
@@ -1474,7 +1639,7 @@ export class GameEngine {
               c.bubbleText = 'Zzz…';
               c.bubbleTimer = 999;
               this.metrics.sleepCount++;
-              this.sound.play('catSleep');
+              this.emitSound('catSleep');
             } else {
               c.state = 'playing';
               const line =
@@ -1483,7 +1648,7 @@ export class GameEngine {
               c.bubbleText = line;
               c.bubbleTimer = 999;
               this.metrics.playCount++;
-              this.sound.play('catPlay');
+              this.emitSound('catPlay');
             }
             c.hadDistractionThisWait = true;
           }
@@ -1492,7 +1657,6 @@ export class GameEngine {
 
         case 'sleeping':
         case 'playing': {
-          // Relaxed and cozy! Refresh play line occasionally
           if (c.state === 'playing') {
             c.stateTimer += dt;
             if (c.stateTimer >= 6.5) {
@@ -1519,7 +1683,6 @@ export class GameEngine {
         case 'eating': {
           c.stateTimer -= dt;
           if (c.stateTimer <= 0) {
-            // Leave dirty dishes on table & walk to Register Window!
             const tblRt = this.tables.find((t) => t.tableId === c.tableId);
             if (tblRt) {
               tblRt.occupantUid = null;
@@ -1528,7 +1691,6 @@ export class GameEngine {
               tblRt.hasServedMeal = false;
             }
 
-            // Pick a free register queue slot
             const usedSlots = new Set(
               this.customers
                 .filter((other) => other.registerQueueSlot >= 0)
@@ -1562,10 +1724,8 @@ export class GameEngine {
         }
 
         case 'waiting_register':
-        case 'paying': {
-          // Handled automatically by Chef!
+        case 'paying':
           break;
-        }
 
         case 'leaving': {
           if (stepPath()) {
@@ -1605,11 +1765,9 @@ export class GameEngine {
     return this.customers.find((c) => c.uid === rt.occupantUid);
   }
 
-  public computeNearestInteractHint(): InteractHint | null {
-    const p = this.player;
+  public computeNearestInteractHint(p: PlayerEntity): InteractHint | null {
     const candidates: Array<{ dist: number; priority: number; hint: InteractHint }> = [];
 
-    // 1. Chef (if player has memos to deliver!)
     const chefDist = Math.hypot(p.x - this.chef.x, p.y - this.chef.y);
     if (p.memos.length > 0 && chefDist <= 2.75) {
       candidates.push({
@@ -1627,7 +1785,6 @@ export class GameEngine {
       });
     }
 
-    // 2. Nearby Tables
     for (const tbl of TABLES) {
       const d = Math.min(
         ...tbl.interactTiles.map((pt) => Math.hypot(p.x - pt.x, p.y - pt.y))
@@ -1643,9 +1800,7 @@ export class GameEngine {
       let priority = 5;
       if (cust && (cust.state === 'sleeping' || cust.state === 'playing')) {
         actionText =
-          cust.state === 'sleeping'
-            ? `${tbl.badge} 優しく起こす`
-            : `${tbl.badge} 声をかける`;
+          cust.state === 'sleeping' ? `${tbl.badge} 優しく起こす` : `${tbl.badge} 声をかける`;
         shortIcon = '🐱';
         shortLabel = cust.state === 'sleeping' ? '起こす' : '声かけ';
         priority = 9;
@@ -1695,7 +1850,6 @@ export class GameEngine {
       }
     }
 
-    // 3. Nearby Interactive Stations
     for (const st of STATIONS) {
       if (
         st.type === 'stove' ||
@@ -1738,7 +1892,8 @@ export class GameEngine {
                 ? '小鉢を取り出す🥢'
                 : '必要な副菜を取り出す';
           shortIcon = st.fridgeKind === 'kobachi' ? '🥢' : '🥗';
-          shortLabel = st.fridgeKind === 'salad' ? 'サラダ' : st.fridgeKind === 'kobachi' ? '小鉢' : '副菜';
+          shortLabel =
+            st.fridgeKind === 'salad' ? 'サラダ' : st.fridgeKind === 'kobachi' ? '小鉢' : '副菜';
           priority = 7;
         } else if (p.carry.kind === 'side') {
           actionText = '副菜を冷蔵庫に戻す';
@@ -1844,49 +1999,6 @@ export class GameEngine {
       return a.dist - b.dist;
     });
     return candidates[0].hint;
-  }
-
-  public getRequiredActionTargets(): {
-    needsTeaStation: boolean;
-    needsChef: boolean;
-    needsPrepCounter: boolean;
-    needsFridgeSalad: boolean;
-    needsFridgeKobachi: boolean;
-    needsSoupStation: boolean;
-    needsSink: boolean;
-    needsCupboard: boolean;
-  } {
-    const p = this.player;
-    const anyWaitingTea = this.customers.some((c) => c.state === 'waiting_tea');
-    const needTrayOrders = this.getOrdersNeedingTray();
-    const anyNeedSalad =
-      this.trays.some((t) => t.sideState === 'none' && t.requiredSide === 'salad') ||
-      needTrayOrders.some((o) =>
-        (o.menuChoice === 'A' ? this.menu.lunchA : this.menu.lunchB).sideType === 'salad'
-      );
-    const anyNeedKobachi =
-      this.trays.some((t) => t.sideState === 'none' && t.requiredSide === 'kobachi') ||
-      needTrayOrders.some((o) =>
-        (o.menuChoice === 'A' ? this.menu.lunchA : this.menu.lunchB).sideType === 'kobachi'
-      );
-    const anyNeedSoup =
-      this.trays.some((t) => !t.hasSoup) || needTrayOrders.length > 0;
-    const anyReadyTray = this.trays.some((t) => this.isTrayComplete(t));
-    const anyUndressed = this.trays.some((t) => t.sideState === 'salad_undressed');
-
-    return {
-      needsTeaStation: p.carry.kind === 'empty' && anyWaitingTea,
-      needsChef: p.memos.length > 0,
-      needsPrepCounter:
-        (p.carry.kind === 'empty' && (needTrayOrders.length > 0 || anyReadyTray || anyUndressed)) ||
-        p.carry.kind === 'side' ||
-        p.carry.kind === 'soup',
-      needsFridgeSalad: p.carry.kind === 'empty' && anyNeedSalad,
-      needsFridgeKobachi: p.carry.kind === 'empty' && anyNeedKobachi,
-      needsSoupStation: p.carry.kind === 'empty' && anyNeedSoup,
-      needsSink: p.carry.kind === 'dirty_dishes',
-      needsCupboard: p.carry.kind === 'clean_dishes',
-    };
   }
 }
 

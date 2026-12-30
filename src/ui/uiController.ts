@@ -3,11 +3,15 @@ import { getCatById } from '../data/cats';
 import { DIFFICULTIES, SHIFT_DURATION_SECONDS } from '../data/difficulty';
 import { TABLES } from '../data/mapLayout';
 import type { GameSnapshot } from '../engine/gameEngine';
+import type { NetRole } from '../net/multiplayerManager';
+import { getIngredientById, PASSCODE_INGREDIENTS } from '../net/passcode';
+import type { LobbyMember } from '../net/protocol';
 import type {
   DailyMenu,
   DifficultyKey,
   EvaluationResult,
   PlayerCarryItem,
+  PlayerSlot,
   ScreenId,
 } from '../types/game';
 
@@ -49,10 +53,162 @@ export class UIController {
   constructor() {
     this.screens = {
       title: document.getElementById('screen-title')!,
+      lobby: document.getElementById('screen-lobby')!,
       menu: document.getElementById('screen-menu')!,
       play: document.getElementById('screen-play')!,
       result: document.getElementById('screen-result')!,
     };
+  }
+
+  public initIngredientGrid(onPick: (ingredientId: string) => void): void {
+    const grid = document.getElementById('ingredient-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    for (const item of PASSCODE_INGREDIENTS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ing-btn';
+      btn.dataset.ingId = item.id;
+      btn.innerHTML = `<span class="ing-emoji">${item.emoji}</span><span class="ing-label">${item.label}</span>`;
+      btn.addEventListener('click', () => onPick(item.id));
+      grid.appendChild(btn);
+    }
+  }
+
+  public showLobbyPasscodeStep(mode: 'host' | 'guest', selected: string[]): void {
+    this.showScreen('lobby');
+    document.getElementById('lobby-step-passcode')?.classList.remove('hidden');
+    document.getElementById('lobby-step-waiting')?.classList.add('hidden');
+    const title = document.getElementById('lobby-title');
+    if (title) {
+      title.textContent =
+        mode === 'host'
+          ? '🏠 部屋をつくる：食材3つを選ぼう'
+          : '🚪 部屋に入る：友達と同じ食材3つを選ぼう';
+    }
+    const submitBtn = document.getElementById('btn-pass-submit') as HTMLButtonElement | null;
+    if (submitBtn) {
+      submitBtn.textContent =
+        mode === 'host'
+          ? 'このあいことばで部屋をつくる'
+          : 'このあいことばの部屋に入る';
+      submitBtn.disabled = selected.length < 3;
+    }
+    this.renderPasscodeSlots(selected);
+  }
+
+  public renderPasscodeSlots(selected: string[]): void {
+    for (let i = 0; i < 3; i++) {
+      const slot = document.getElementById(`pass-slot-${i}`);
+      if (!slot) continue;
+      if (selected[i]) {
+        const ing = getIngredientById(selected[i]);
+        slot.innerHTML = `<span class="ps-em">${ing.emoji}</span><span class="ps-lb">${ing.label}</span>`;
+        slot.classList.add('filled');
+      } else {
+        slot.textContent = '？';
+        slot.classList.remove('filled');
+      }
+    }
+    const submitBtn = document.getElementById('btn-pass-submit') as HTMLButtonElement | null;
+    if (submitBtn) {
+      submitBtn.disabled = selected.length < 3;
+    }
+  }
+
+  public setLobbyStatus(text: string, isError = false): void {
+    const ids = ['lobby-error-msg', 'waiting-status-msg'];
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.textContent = text;
+      el.classList.toggle('hidden', !text);
+      el.classList.toggle('is-error', isError);
+    }
+  }
+
+  public renderWaitingLobby(info: {
+    role: NetRole;
+    mySlot: PlayerSlot;
+    passcode: string[];
+    difficulty: DifficultyKey;
+    members: LobbyMember[];
+  }): void {
+    this.showScreen('lobby');
+    document.getElementById('lobby-step-passcode')?.classList.add('hidden');
+    document.getElementById('lobby-step-waiting')?.classList.remove('hidden');
+
+    const title = document.getElementById('lobby-title');
+    if (title) {
+      title.textContent =
+        info.role === 'host'
+          ? '🏠 待機ロビー（あなたがホスト・1P）'
+          : `🚪 待機ロビー（あなたは ${info.mySlot}P）`;
+    }
+
+    const iconsEl = document.getElementById('waiting-passcode-icons');
+    if (iconsEl) {
+      iconsEl.innerHTML = info.passcode
+        .map((id) => {
+          const ing = getIngredientById(id);
+          return `<span class="wpb-chip"><strong>${ing.emoji}</strong>${ing.label}</span>`;
+        })
+        .join('');
+    }
+
+    const joinedCount = info.members.filter((m) => m.connected).length;
+    const countPill = document.getElementById('waiting-count-pill');
+    if (countPill) countPill.textContent = `参加中 ${joinedCount} / 3人`;
+
+    const grid = document.getElementById('waiting-members-grid');
+    if (grid) {
+      grid.innerHTML = info.members
+        .map((m) => {
+          const isMe = m.slot === info.mySlot;
+          const colorCls = `member-p${m.slot}`;
+          return `
+            <div class="member-card ${colorCls} ${m.connected ? 'member-joined' : 'member-empty'}">
+              <div class="member-ring-dot"></div>
+              <div class="member-info">
+                <strong>${m.slot}P${isMe ? '（あなた）' : ''}</strong>
+                <span>${m.connected ? (m.isHost ? 'ホスト準備OK' : '参加OK!') : '募集中…'}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    // Difficulty pills: host can change; guest sees synced selection disabled
+    const diffPills = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-lobby-diff]'));
+    diffPills.forEach((btn) => {
+      btn.classList.toggle('wd-selected', btn.dataset.lobbyDiff === info.difficulty);
+      btn.disabled = info.role !== 'host';
+    });
+
+    const startBtn = document.getElementById('btn-lobby-start') as HTMLButtonElement | null;
+    if (startBtn) {
+      startBtn.classList.toggle('hidden', info.role !== 'host');
+      startBtn.textContent =
+        joinedCount >= 2
+          ? `みんな（${joinedCount}人）で営業スタート！`
+          : 'いまの人数（1人）で営業スタート！';
+    }
+  }
+
+  public setMenuRoleMode(role: NetRole, playerCount = 1): void {
+    const hostActions = document.getElementById('chalk-host-actions');
+    const guestWait = document.getElementById('chalk-guest-wait');
+    if (hostActions) hostActions.classList.toggle('hidden', role === 'guest');
+    if (guestWait) guestWait.classList.toggle('hidden', role !== 'guest');
+
+    const startBtn = document.getElementById('btn-start-game');
+    if (startBtn) {
+      startBtn.textContent =
+        playerCount > 1
+          ? `みんなで営業スタート！（${playerCount}人協力）`
+          : 'のれんを出して営業スタート！';
+    }
   }
 
   public showScreen(id: ScreenId): void {
@@ -421,8 +577,18 @@ export class UIController {
     this.ticketDomMap.clear();
   }
 
-  public showResult(result: EvaluationResult): void {
+  public showResult(result: EvaluationResult, role: NetRole = 'solo', isCoop = false): void {
     this.showScreen('result');
+
+    const kicker = document.getElementById('result-title-kicker');
+    if (kicker) kicker.textContent = isCoop ? 'チームの称号' : '本日の称号';
+
+    const retryBtn = document.getElementById('btn-retry');
+    const lobbyBtn = document.getElementById('btn-result-lobby');
+    const guestWait = document.getElementById('result-guest-wait');
+    if (retryBtn) retryBtn.classList.toggle('hidden', role === 'guest');
+    if (lobbyBtn) lobbyBtn.classList.toggle('hidden', role !== 'host');
+    if (guestWait) guestWait.classList.toggle('hidden', role !== 'guest');
 
     const chefCanvas = document.getElementById('result-chef-canvas') as HTMLCanvasElement | null;
     const chefSprite = getCatSprite('chef');

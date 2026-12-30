@@ -214,6 +214,9 @@ export class OverlayRenderer {
       speech: { bg: '#fffcf4', fg: '#543922', border: '#b8946e' },
       chef: { bg: '#fff6e3', fg: '#7a3f15', border: '#d98a3b' },
       dressing: { bg: '#f4fce8', fg: '#3c6e22', border: '#7ebf4b' },
+      p1: { bg: '#ef5350', fg: '#ffffff', border: '#ffffff' },
+      p2: { bg: '#3b82f6', fg: '#ffffff', border: '#ffffff' },
+      p3: { bg: '#eab308', fg: '#3b2406', border: '#ffffff' },
     };
 
     const st = palette[b.tone];

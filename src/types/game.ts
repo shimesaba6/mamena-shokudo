@@ -1,6 +1,14 @@
 export type DifficultyKey = 'easy' | 'normal' | 'hard';
 
-export type ScreenId = 'title' | 'menu' | 'play' | 'result';
+export type ScreenId = 'title' | 'lobby' | 'menu' | 'play' | 'result';
+
+export type PlayerSlot = 1 | 2 | 3;
+
+export const PLAYER_SLOT_COLORS: Record<PlayerSlot, { ring: string; badgeBg: string; label: string }> = {
+  1: { ring: '#ef5350', badgeBg: '#d93d38', label: '1P' },
+  2: { ring: '#3b82f6', badgeBg: '#2563eb', label: '2P' },
+  3: { ring: '#facc15', badgeBg: '#ca8a04', label: '3P' },
+};
 
 export type MenuChoice = 'A' | 'B';
 
@@ -223,10 +231,14 @@ export interface ChefEntity {
 }
 
 export interface PlayerEntity {
+  slot: PlayerSlot;
+  active: boolean;
   x: number;
   y: number;
   vx: number;
   vy: number;
+  inputX: number;
+  inputY: number;
   facing: number;
   animTime: number;
   isMoving: boolean;
@@ -235,6 +247,7 @@ export interface PlayerEntity {
   path: GridPoint[];
   pendingInteractTarget: PendingTarget | null;
   busyAction: BusyAction | null;
+  activeHint: InteractHint | null;
   footstepAccum: number;
 }
 

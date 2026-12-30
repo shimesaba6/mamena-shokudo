@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MAP_COLS, MAP_ROWS, STATIONS, TABLES, TRAY_SLOTS } from '../../data/mapLayout';
 import type { GameEngine, GameSnapshot } from '../../engine/gameEngine';
+import { PLAYER_SLOT_COLORS, type PlayerSlot } from '../../types/game';
 import { createCatStand, disposeCatStand, type CatStandHandle } from './catBillboard';
 import { buildKominkaDiorama, type DioramaHandles } from './dioramaBuilder';
 import {
@@ -13,15 +14,15 @@ import {
 } from './foodMiniatures';
 import { ParticleSystem3D } from './particleSystem';
 
-/**
- * 3Dジオラマ画面のメインレンダラー（Three.js WebGL）
- * - プレイヤー猫中心の斜め見下ろしズームカメラ（仰角約52度・FOV 40度・柔らかいLerp追従）
- * - PCFSoftShadowMap による柔らかい影＋格子窓の陽光＋電球色ペンダントライト
- * - Raycaster によるマウスクリック／タップ移動＆インタラクト
- * - 視界内オブジェクトの頭上ラベル・進捗バー投影 ＆ 視界外ターゲットの「画面端方向マーカー」算出
- */
-
-export type EdgeMarkerKind = 'tea_order' | 'ready_food' | 'sleep' | 'play' | 'dirty' | 'chef_memo' | 'wash' | 'cupboard';
+export type EdgeMarkerKind =
+  | 'tea_order'
+  | 'ready_food'
+  | 'sleep'
+  | 'play'
+  | 'dirty'
+  | 'chef_memo'
+  | 'wash'
+  | 'cupboard';
 
 export interface EdgeMarker {
   id: string;
@@ -30,7 +31,7 @@ export interface EdgeMarker {
   badge: string;
   screenX: number;
   screenY: number;
-  angleRad: number; // Points toward offscreen target
+  angleRad: number;
   priority: number;
 }
 
@@ -39,7 +40,22 @@ export interface InWorldBubble {
   screenX: number;
   screenY: number;
   text: string;
-  tone: 'tea' | 'orderA' | 'orderB' | 'wait' | 'sleep' | 'play' | 'eat' | 'ready' | 'dirty' | 'speech' | 'chef' | 'dressing';
+  tone:
+    | 'tea'
+    | 'orderA'
+    | 'orderB'
+    | 'wait'
+    | 'sleep'
+    | 'play'
+    | 'eat'
+    | 'ready'
+    | 'dirty'
+    | 'speech'
+    | 'chef'
+    | 'dressing'
+    | 'p1'
+    | 'p2'
+    | 'p3';
 }
 
 export interface InWorldProgress {
@@ -54,13 +70,38 @@ export interface ProjectedOverlayData {
   edgeMarkers: EdgeMarker[];
   bubbles: InWorldBubble[];
   progressBars: InWorldProgress[];
-  floatingTexts: Array<{ id: number; screenX: number; screenY: number; text: string; color: string; alpha: number }>;
+  floatingTexts: Array<{
+    id: number;
+    screenX: number;
+    screenY: number;
+    text: string;
+    color: string;
+    alpha: number;
+  }>;
 }
 
 interface TableMiniatures {
   teaCup: THREE.Group;
   mealTray: TrayVisualGroup;
   dirtyStack: THREE.Group;
+}
+
+interface PlayerVisualEntry {
+  stand: CatStandHandle;
+  lastCarryKey: string;
+  dustAccum: number;
+  busyAccum: number;
+  smoothX: number;
+  smoothZ: number;
+  initialized: boolean;
+  isCoopColor: boolean;
+}
+
+interface SmoothCustEntry {
+  stand: CatStandHandle;
+  smoothX: number;
+  smoothZ: number;
+  initialized: boolean;
 }
 
 export class ThreeGameRenderer {
@@ -74,11 +115,13 @@ export class ThreeGameRenderer {
   private sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
 
-  // Cat paper-stands
-  private playerStand: CatStandHandle | null = null;
+  // Cat paper-stands (supports 1P, 2P, 3P + smooth Lerp interpolation!)
+  private playerVisuals = new Map<PlayerSlot, PlayerVisualEntry>();
   private chefStand: CatStandHandle | null = null;
-  private customerStands = new Map<number, CatStandHandle>();
-  private lastCarryKey = '';
+  private chefSmoothX = 18.5;
+  private chefSmoothZ = 15.5;
+  private chefSmoothInit = false;
+  private customerStands = new Map<number, SmoothCustEntry>();
 
   // Dynamic 3D miniature dishes
   private trayVisuals = new Map<number, TrayVisualGroup>();
@@ -98,17 +141,16 @@ export class ThreeGameRenderer {
   private pointerNdc = new THREE.Vector2();
 
   // Particle timers
-  private dustAccum = 0;
   private steamAccum = 0;
   private sleepZzzAccum = 0;
   private playNoteAccum = 0;
-  private busyParticleAccum = 0;
 
-  // Reusable math objects
+  // Viewport & virtual 90° rotation state
   private tmpVec = new THREE.Vector3();
   private viewW = 1280;
   private viewH = 800;
   private touchControlsActive = false;
+  private virtualLandscape = false;
 
   constructor(canvas: HTMLCanvasElement, engine: GameEngine) {
     this.engine = engine;
@@ -128,14 +170,12 @@ export class ThreeGameRenderer {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#473524');
 
-    // Angled top-down perspective camera (FOV 41°, ~54° elevation, pulled back ~1.42x!)
     this.camera = new THREE.PerspectiveCamera(41, 16 / 10, 0.5, 90);
 
-    // ---- Cozy Kominka Lighting Rig ----
+    // Cozy Kominka Lighting Rig
     this.hemiLight = new THREE.HemisphereLight('#fff6e3', '#8c5f3d', 0.96);
     this.scene.add(this.hemiLight);
 
-    // Warm sunlight streaming through the west/south-west lattice windows
     this.sunLight = new THREE.DirectionalLight('#fff0d1', 1.42);
     this.sunLight.position.set(-10, 19, 17);
     this.sunLight.target.position.set(11, 0, 15);
@@ -153,16 +193,13 @@ export class ThreeGameRenderer {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Cool-neutral gentle fill light from east kitchen side so stainless counters gleam
     const fillLight = new THREE.DirectionalLight('#dceeff', 0.34);
     fillLight.position.set(28, 12, 10);
     this.scene.add(fillLight);
 
-    // ---- Build 3D Kominka Diorama ----
     this.diorama = buildKominkaDiorama(engine.map);
     this.scene.add(this.diorama.root);
 
-    // ---- Table Miniatures (teacups, meal trays, dirty dish stacks) ----
     for (const tbl of TABLES) {
       const cx = tbl.x + tbl.w / 2;
       const cz = tbl.y + tbl.h / 2;
@@ -187,7 +224,6 @@ export class ThreeGameRenderer {
       this.tableMiniatures.set(tbl.id, { teaCup, mealTray, dirtyStack });
     }
 
-    // ---- Interactive Target Highlight Ring ----
     this.highlightRing = new THREE.Mesh(
       new THREE.RingGeometry(0.58, 0.76, 32),
       new THREE.MeshBasicMaterial({
@@ -205,32 +241,29 @@ export class ThreeGameRenderer {
 
     this.scene.add(this.pathGroup);
 
-    // ---- 3D Particle System ----
     this.particles = new ParticleSystem3D();
     this.scene.add(this.particles.root);
   }
 
   public initCharacterStands(): void {
-    if (this.playerStand) {
-      this.scene.remove(this.playerStand.root);
-      disposeCatStand(this.playerStand);
-    }
     if (this.chefStand) {
       this.scene.remove(this.chefStand.root);
       disposeCatStand(this.chefStand);
     }
-    // Generous cute cat scales relative to 0.74-high tables!
-    this.playerStand = createCatStand('player', 1.38, true);
-    this.scene.add(this.playerStand.root);
-
     this.chefStand = createCatStand('chef', 1.56, false);
     this.scene.add(this.chefStand.root);
   }
 
   public resetForNewShift(): void {
-    for (const stand of this.customerStands.values()) {
-      this.scene.remove(stand.root);
-      disposeCatStand(stand);
+    for (const pv of this.playerVisuals.values()) {
+      this.scene.remove(pv.stand.root);
+      disposeCatStand(pv.stand);
+    }
+    this.playerVisuals.clear();
+
+    for (const entry of this.customerStands.values()) {
+      this.scene.remove(entry.stand.root);
+      disposeCatStand(entry.stand);
     }
     this.customerStands.clear();
 
@@ -240,15 +273,19 @@ export class ThreeGameRenderer {
     this.trayVisuals.clear();
 
     this.particles.clear();
-    this.lastCarryKey = '';
     this.camInitialized = false;
-    if (!this.playerStand || !this.chefStand) {
+    this.chefSmoothInit = false;
+    if (!this.chefStand) {
       this.initCharacterStands();
     }
   }
 
   public setTouchControlsActive(active: boolean): void {
     this.touchControlsActive = active;
+  }
+
+  public setVirtualLandscape(active: boolean): void {
+    this.virtualLandscape = active;
   }
 
   public resize(width: number, height: number): void {
@@ -261,59 +298,74 @@ export class ThreeGameRenderer {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Three.js Raycaster: convert pointer click/tap into world tile (x, y) */
+  /** Three.js Raycaster: supports BOTH normal orientation AND 90° rotated Virtual Landscape Mode! */
   public screenToWorld(clientX: number, clientY: number): { x: number; y: number } | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
-    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    if (this.virtualLandscape) {
+      // #app is rotated +90deg CW: logical u along +clientY, logical v along -clientX
+      const u = clientY - rect.top;
+      const v = rect.right - clientX;
+      this.pointerNdc.x = (u / Math.max(1, rect.height)) * 2 - 1;
+      this.pointerNdc.y = -(v / Math.max(1, rect.width)) * 2 + 1;
+    } else {
+      this.pointerNdc.x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      this.pointerNdc.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    }
 
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
     const hits = this.raycaster.intersectObject(this.diorama.raycastFloor, false);
     if (hits.length === 0) return null;
     const pt = hits[0].point;
     return { x: pt.x, y: pt.z };
   }
 
-  public render(dt: number, timeNow: number): ProjectedOverlayData {
-    const snap = this.engine.getSnapshot();
+  public render(
+    dt: number,
+    timeNow: number,
+    snapshotOverride?: GameSnapshot,
+    localSlot: PlayerSlot = 1,
+    isGuestInterpolated = false
+  ): ProjectedOverlayData {
+    const snap = snapshotOverride ?? this.engine.getSnapshot(localSlot);
 
-    // 1. Update zoomed player-centered angled diorama camera
-    this.updateCamera(snap, dt);
+    // 1. Sync all active players (1P / 2P / 3P) with smooth Lerp interpolation
+    this.syncPlayers(snap, dt, timeNow, localSlot, isGuestInterpolated);
 
-    // 2. Subtle warm lighting evolution from 11:30 -> 14:00
+    // 2. Camera follows LOCAL player's smoothed 3D position!
+    this.updateCamera(snap, dt, localSlot);
+
+    // 3. Warm afternoon lighting progression
     const afternoon = Math.min(1, snap.elapsedSec / 300);
     this.sunLight.color.setRGB(1.0, 0.94 - afternoon * 0.08, 0.82 - afternoon * 0.16);
     for (const pt of this.diorama.pendantLights) {
       pt.intensity = 1.55 + afternoon * 0.65;
     }
 
-    // 3. Sync Player, Chef, Customers 3D paper-stands & animations
-    this.syncPlayer(snap, dt, timeNow);
-    this.syncChef(snap, dt, timeNow);
-    this.syncCustomers(snap, dt, timeNow);
+    // 4. Sync Chef & Customers with Lerp interpolation
+    this.syncChef(snap, dt, timeNow, isGuestInterpolated);
+    this.syncCustomers(snap, dt, timeNow, isGuestInterpolated);
 
-    // 4. Sync 3D miniature dishes on Tables & Kitchen Prep Counters + Stove flame
+    // 5. Sync 3D miniature dishes on Tables & Kitchen Prep Counters + Soup Pot + Stove flame
     this.syncTablesAndTrays(snap, dt, timeNow);
 
-    // 5. Sync interaction highlight glow & floor ring + dotted click path
+    // 6. Sync local player's interaction highlight & click path
     this.syncHighlightsAndPath(snap, timeNow);
 
-    // 6. Update 3D particles (dust puffs, steam, bubbles, sparkles, Zzz)
+    // 7. Update 3D particles
     this.particles.update(dt);
 
-    // 7. Render Three.js WebGL frame!
+    // 8. Render Three.js WebGL frame!
     this.renderer.render(this.scene, this.camera);
 
-    // 8. Compute projected 2D overlay positions (overhead bubbles, progress bars & OFF-SCREEN EDGE MARKERS!)
-    return this.computeProjectedOverlay(snap);
+    // 9. Compute projected 2D overlay positions (including 1P/2P/3P tags & edge markers!)
+    return this.computeProjectedOverlay(snap, localSlot);
   }
 
-  private updateCamera(snap: GameSnapshot, dt: number): void {
-    // Player world center
-    const px = snap.player.x + 0.5;
-    const pz = snap.player.y + 0.5;
+  private updateCamera(snap: GameSnapshot, dt: number, localSlot: PlayerSlot): void {
+    const localPv = this.playerVisuals.get(localSlot);
+    const px = localPv ? localPv.smoothX : snap.player.x + 0.5;
+    const pz = localPv ? localPv.smoothZ : snap.player.y + 0.5;
 
-    // Gentle edge clamping tuned for the pulled-back diorama view
     const clampedX = Math.max(5.8, Math.min(MAP_COLS - 5.8, px));
     const clampedZ = Math.max(5.0, Math.min(MAP_ROWS - 4.4, pz));
 
@@ -326,7 +378,6 @@ export class ThreeGameRenderer {
       this.camFocus.z += (clampedZ - this.camFocus.z) * smooth;
     }
 
-    // Pulled-back angled diorama camera (~1.42x farther than 10.6 -> ~15.0 on PC, ~13.8 on ultra-wide landscape phones!)
     const aspect = this.viewW / Math.max(1, this.viewH);
     const pitchRad = THREE.MathUtils.degToRad(54);
     const camDist = aspect > 1.85 ? 13.8 : 15.0;
@@ -338,88 +389,152 @@ export class ThreeGameRenderer {
     this.camera.updateMatrixWorld();
   }
 
-  private syncPlayer(snap: GameSnapshot, dt: number, timeNow: number): void {
-    if (!this.playerStand) return;
-    const p = snap.player;
-    const px = p.x + 0.5;
-    const pz = p.y + 0.5;
+  private syncPlayers(
+    snap: GameSnapshot,
+    dt: number,
+    timeNow: number,
+    localSlot: PlayerSlot,
+    isGuestInterpolated: boolean
+  ): void {
+    const isCoop = snap.players.length > 1;
+    const activeSlots = new Set<PlayerSlot>();
 
-    this.playerStand.root.position.set(px, 0, pz);
+    for (const p of snap.players) {
+      if (!p.active) continue;
+      activeSlots.add(p.slot);
 
-    const hop = p.isMoving
-      ? Math.abs(Math.sin(p.animTime)) * 0.2
-      : Math.sin(p.animTime) * 0.025;
-    const tilt = p.isMoving
-      ? Math.sin(p.animTime) * 0.1
-      : p.busyAction
-        ? Math.sin(timeNow * 14) * 0.11
-        : 0;
-
-    this.playerStand.pivot.position.y = hop;
-    this.playerStand.pivot.rotation.z = tilt;
-    this.playerStand.pivot.scale.set(p.facing < 0 ? -1 : 1, 1, 1);
-
-    // Subtle pulse on player ground ring
-    if (this.playerStand.ring) {
-      const s = 1 + Math.sin(timeNow * 4) * 0.04;
-      this.playerStand.ring.scale.set(s, s, 1);
-    }
-
-    // Footstep white dust puffs (Overcooked juice!)
-    if (p.isMoving) {
-      this.dustAccum += dt;
-      if (this.dustAccum >= 0.17) {
-        this.dustAccum = 0;
-        this.particles.emitFootstepDust(px, pz);
+      let pv = this.playerVisuals.get(p.slot);
+      if (!pv || pv.isCoopColor !== isCoop) {
+        if (pv) {
+          this.scene.remove(pv.stand.root);
+          disposeCatStand(pv.stand);
+        }
+        const ringColor = isCoop ? PLAYER_SLOT_COLORS[p.slot].ring : '#f5be49';
+        const stand = createCatStand('player', 1.38, true, ringColor);
+        this.scene.add(stand.root);
+        pv = {
+          stand,
+          lastCarryKey: '',
+          dustAccum: 0,
+          busyAccum: 0,
+          smoothX: p.x + 0.5,
+          smoothZ: p.y + 0.5,
+          initialized: true,
+          isCoopColor: isCoop,
+        };
+        this.playerVisuals.set(p.slot, pv);
       }
-    } else {
-      this.dustAccum = 0.12;
-    }
 
-    // Busy action particles (washing bubbles / dressing sparkles / tea steam)
-    if (p.busyAction) {
-      this.busyParticleAccum += dt;
-      if (this.busyParticleAccum >= 0.09) {
-        this.busyParticleAccum = 0;
-        if (p.busyAction.kind === 'washing') {
-          this.particles.emitWashBubbles(p.busyAction.x, 0.9, p.busyAction.y);
-        } else if (p.busyAction.kind === 'dressing') {
-          this.particles.emitSparkle(p.busyAction.x, 1.05, p.busyAction.y, '#c8f065');
-          this.particles.emitSparkle(p.busyAction.x, 1.05, p.busyAction.y, '#ffd84d');
-        } else {
-          this.particles.emitSteam(p.busyAction.x, 1.05, p.busyAction.y);
+      const targetX = p.x + 0.5;
+      const targetZ = p.y + 0.5;
+      const shouldLerp = isGuestInterpolated || p.slot !== localSlot;
+      if (!pv.initialized || !shouldLerp) {
+        pv.smoothX = targetX;
+        pv.smoothZ = targetZ;
+        pv.initialized = true;
+      } else {
+        const k = 1 - Math.exp(-dt * 15);
+        pv.smoothX += (targetX - pv.smoothX) * k;
+        pv.smoothZ += (targetZ - pv.smoothZ) * k;
+      }
+
+      pv.stand.root.position.set(pv.smoothX, 0, pv.smoothZ);
+
+      const hop = p.isMoving
+        ? Math.abs(Math.sin(p.animTime)) * 0.2
+        : Math.sin(p.animTime) * 0.025;
+      const tilt = p.isMoving
+        ? Math.sin(p.animTime) * 0.1
+        : p.busyAction
+          ? Math.sin(timeNow * 14) * 0.11
+          : 0;
+
+      pv.stand.pivot.position.y = hop;
+      pv.stand.pivot.rotation.z = tilt;
+      pv.stand.pivot.scale.set(p.facing < 0 ? -1 : 1, 1, 1);
+
+      if (pv.stand.ring) {
+        const s = 1 + Math.sin(timeNow * 4 + p.slot) * 0.04;
+        pv.stand.ring.scale.set(s, s, 1);
+      }
+
+      if (p.isMoving) {
+        pv.dustAccum += dt;
+        if (pv.dustAccum >= 0.18) {
+          pv.dustAccum = 0;
+          this.particles.emitFootstepDust(pv.smoothX, pv.smoothZ);
+        }
+      } else {
+        pv.dustAccum = 0.12;
+      }
+
+      if (p.busyAction) {
+        pv.busyAccum += dt;
+        if (pv.busyAccum >= 0.09) {
+          pv.busyAccum = 0;
+          if (p.busyAction.kind === 'washing') {
+            this.particles.emitWashBubbles(p.busyAction.x, 0.9, p.busyAction.y);
+          } else if (p.busyAction.kind === 'dressing') {
+            this.particles.emitSparkle(p.busyAction.x, 1.05, p.busyAction.y, '#c8f065');
+            this.particles.emitSparkle(p.busyAction.x, 1.05, p.busyAction.y, '#ffd84d');
+          } else {
+            this.particles.emitSteam(p.busyAction.x, 1.05, p.busyAction.y);
+          }
         }
       }
+
+      const carryKey =
+        p.carry.kind === 'side'
+          ? `side:${p.carry.sideType}`
+          : p.carry.kind === 'tray_ready'
+            ? `tray:${p.carry.tableId}:${p.carry.menuChoice}`
+            : p.carry.kind;
+      if (carryKey !== pv.lastCarryKey) {
+        pv.lastCarryKey = carryKey;
+        while (pv.stand.carryMount.children.length > 0) {
+          pv.stand.carryMount.remove(pv.stand.carryMount.children[0]);
+        }
+        const prop = buildCarryPropGroup(p.carry, snap.menu);
+        if (prop) {
+          pv.stand.carryMount.add(prop);
+        }
+      }
+      pv.stand.carryMount.position.set(p.facing * 0.34, 0.56 + hop * 0.7, 0.42);
     }
 
-    // Sync 3D miniature carried prop in front of player cat!
-    const carryKey =
-      p.carry.kind === 'side'
-        ? `side:${p.carry.sideType}`
-        : p.carry.kind === 'tray_ready'
-          ? `tray:${p.carry.tableId}:${p.carry.menuChoice}`
-          : p.carry.kind;
-    if (carryKey !== this.lastCarryKey) {
-      this.lastCarryKey = carryKey;
-      while (this.playerStand.carryMount.children.length > 0) {
-        this.playerStand.carryMount.remove(this.playerStand.carryMount.children[0]);
-      }
-      const prop = buildCarryPropGroup(p.carry, snap.menu);
-      if (prop) {
-        this.playerStand.carryMount.add(prop);
+    // Remove visuals for disconnected guests
+    for (const [slot, pv] of this.playerVisuals.entries()) {
+      if (!activeSlots.has(slot)) {
+        this.scene.remove(pv.stand.root);
+        disposeCatStand(pv.stand);
+        this.playerVisuals.delete(slot);
       }
     }
-    this.playerStand.carryMount.position.set(p.facing * 0.34, 0.56 + hop * 0.7, 0.42);
   }
 
-  private syncChef(snap: GameSnapshot, _dt: number, timeNow: number): void {
+  private syncChef(
+    snap: GameSnapshot,
+    dt: number,
+    timeNow: number,
+    isGuestInterpolated: boolean
+  ): void {
     if (!this.chefStand) return;
     const chef = snap.chef;
-    const cx = chef.x + 0.5;
-    const cz = chef.y + 0.5;
+    const targetX = chef.x + 0.5;
+    const targetZ = chef.y + 0.5;
 
-    this.chefStand.root.position.set(cx, 0, cz);
-    const isWalking = chef.path.length > 0;
+    if (!this.chefSmoothInit || !isGuestInterpolated) {
+      this.chefSmoothX = targetX;
+      this.chefSmoothZ = targetZ;
+      this.chefSmoothInit = true;
+    } else {
+      const k = 1 - Math.exp(-dt * 14);
+      this.chefSmoothX += (targetX - this.chefSmoothX) * k;
+      this.chefSmoothZ += (targetZ - this.chefSmoothZ) * k;
+    }
+
+    this.chefStand.root.position.set(this.chefSmoothX, 0, this.chefSmoothZ);
+    const isWalking = chef.path.length > 0 || chef.state.startsWith('walking_');
     const isCooking = chef.state === 'cooking' || chef.state === 'plating';
 
     const hop = isWalking
@@ -438,7 +553,12 @@ export class ThreeGameRenderer {
     this.chefStand.pivot.scale.set(chef.facing < 0 ? -1 : 1, 1, 1);
   }
 
-  private syncCustomers(snap: GameSnapshot, dt: number, timeNow: number): void {
+  private syncCustomers(
+    snap: GameSnapshot,
+    dt: number,
+    timeNow: number,
+    isGuestInterpolated: boolean
+  ): void {
     const activeUids = new Set<number>();
 
     this.sleepZzzAccum += dt;
@@ -450,16 +570,27 @@ export class ThreeGameRenderer {
 
     for (const c of snap.customers) {
       activeUids.add(c.uid);
-      let stand = this.customerStands.get(c.uid);
-      if (!stand) {
-        stand = createCatStand(c.catId, 1.32, false);
-        this.customerStands.set(c.uid, stand);
+      let entry = this.customerStands.get(c.uid);
+      if (!entry) {
+        const stand = createCatStand(c.catId, 1.32, false);
+        entry = { stand, smoothX: c.x + 0.5, smoothZ: c.y + 0.5, initialized: true };
+        this.customerStands.set(c.uid, entry);
         this.scene.add(stand.root);
       }
 
-      const cx = c.x + 0.5;
-      const cz = c.y + 0.5;
-      stand.root.position.set(cx, 0, cz);
+      const targetX = c.x + 0.5;
+      const targetZ = c.y + 0.5;
+      if (!entry.initialized || !isGuestInterpolated) {
+        entry.smoothX = targetX;
+        entry.smoothZ = targetZ;
+        entry.initialized = true;
+      } else {
+        const k = 1 - Math.exp(-dt * 14);
+        entry.smoothX += (targetX - entry.smoothX) * k;
+        entry.smoothZ += (targetZ - entry.smoothZ) * k;
+      }
+
+      entry.stand.root.position.set(entry.smoothX, 0, entry.smoothZ);
 
       const isWalking =
         c.state === 'entering' || c.state === 'walking_to_register' || c.state === 'leaving';
@@ -476,21 +607,19 @@ export class ThreeGameRenderer {
         hop = Math.abs(Math.sin(c.animTime)) * 0.16;
         tilt = Math.sin(c.animTime) * 0.09;
       } else if (c.state === 'sleeping') {
-        // Curled / tilted sideways with gentle breathing + floating 3D Zzz!
         const breathe = Math.sin(timeNow * 2.1 + c.uid) * 0.06;
         tilt = c.facing >= 0 ? -1.18 : 1.18;
         sx = (c.facing < 0 ? -1 : 1) * (1 + breathe);
         sy = 0.88 - breathe * 0.6;
         hop = 0.18;
         if (shouldEmitZzz && Math.random() < 0.75) {
-          this.particles.emitSleepZzz(cx, 1.15, cz);
+          this.particles.emitSleepZzz(entry.smoothX, 1.15, entry.smoothZ);
         }
       } else if (c.state === 'playing') {
-        // Happy playful bounce & sway + 3D notes/sparkles!
         hop = Math.abs(Math.sin(timeNow * 7.2 + c.uid)) * 0.24;
         tilt = Math.sin(timeNow * 7.2 + c.uid) * 0.17;
         if (shouldEmitPlay && Math.random() < 0.7) {
-          this.particles.emitPlayNote(cx, 1.28, cz);
+          this.particles.emitPlayNote(entry.smoothX, 1.28, entry.smoothZ);
         }
       } else if (c.state === 'waking_up') {
         hop = Math.sin(Math.min(1, (0.45 - c.stateTimer) / 0.45) * Math.PI) * 0.42;
@@ -502,23 +631,21 @@ export class ThreeGameRenderer {
         sy = 1 + Math.sin(timeNow * 2.8 + c.uid) * 0.025;
       }
 
-      stand.pivot.position.y = seatLift + hop;
-      stand.pivot.rotation.z = tilt;
-      stand.pivot.scale.set(sx, sy, 1);
+      entry.stand.pivot.position.y = seatLift + hop;
+      entry.stand.pivot.rotation.z = tilt;
+      entry.stand.pivot.scale.set(sx, sy, 1);
     }
 
-    // Cleanup departed customers
-    for (const [uid, stand] of this.customerStands.entries()) {
+    for (const [uid, entry] of this.customerStands.entries()) {
       if (!activeUids.has(uid)) {
-        this.scene.remove(stand.root);
-        disposeCatStand(stand);
+        this.scene.remove(entry.stand.root);
+        disposeCatStand(entry.stand);
         this.customerStands.delete(uid);
       }
     }
   }
 
   private syncTablesAndTrays(snap: GameSnapshot, dt: number, timeNow: number): void {
-    // Tables ①〜⑦ miniature cups / served meals / dirty dishes
     for (const rt of snap.tables) {
       const mini = this.tableMiniatures.get(rt.tableId);
       if (!mini) continue;
@@ -532,7 +659,9 @@ export class ThreeGameRenderer {
         mini.mealTray.dressingDots.visible = lunch.sideType === 'salad';
         mini.mealTray.kobachiGroup.visible = lunch.sideType === 'kobachi';
         mini.mealTray.soupGroup.visible = true;
-        (mini.mealTray.soupLiquid.material as THREE.MeshStandardMaterial).color.set(snap.menu.soupColor);
+        (mini.mealTray.soupLiquid.material as THREE.MeshStandardMaterial).color.set(
+          snap.menu.soupColor
+        );
         mini.mealTray.mainGroup.visible = true;
         (mini.mealTray.mainFood.material as THREE.MeshStandardMaterial).color.set(lunch.mainColor);
         mini.mealTray.glowRing.visible = false;
@@ -541,7 +670,6 @@ export class ThreeGameRenderer {
       }
     }
 
-    // Kitchen Prep Counter trays (TRAY_SLOTS 0..6)
     const activeSlots = new Set<number>();
     for (const tray of snap.trays) {
       activeSlots.add(tray.slotId);
@@ -562,12 +690,10 @@ export class ThreeGameRenderer {
       }
     }
 
-    // Update 3D soup pot liquid color on north end of upper prep counter!
     (this.diorama.soupPotLiquid.material as THREE.MeshStandardMaterial).color.set(
       snap.menu.soupColor
     );
 
-    // Stove cooking animation + soup pot steam!
     const cookingOrder = snap.chefOrders.find((o) => o.status === 'cooking');
     this.diorama.stoveBurnerGlow.visible = Boolean(cookingOrder);
     this.diorama.stoveSkillet.visible = Boolean(cookingOrder);
@@ -582,20 +708,17 @@ export class ThreeGameRenderer {
         if (Math.random() < 0.45) {
           this.particles.emitSparkle(20.5, 1.1, 16.0, '#ffae3b');
         }
-        // Subtle steam from the soup pot on upper prep counter too
         if (Math.random() < 0.4) {
           this.particles.emitSteam(17.0, 1.4, 8.5);
         }
       }
     } else if (this.steamAccum >= 0.5) {
       this.steamAccum = 0;
-      // Gentle cozy soup pot steam on north end of upper prep counter (x=16..17, y=8)
       this.particles.emitSteam(17.0, 1.4, 8.5);
     }
   }
 
   private syncHighlightsAndPath(snap: GameSnapshot, timeNow: number): void {
-    // Reset previous emissive highlights
     for (const m of this.highlightedMaterials) {
       m.emissive.set('#000000');
       m.emissiveIntensity = 0;
@@ -620,20 +743,25 @@ export class ThreeGameRenderer {
         const targetStationId = hint.target.stationId;
         const st = STATIONS.find((s) => s.id === targetStationId);
         if (st) {
-          const sx = hint.target.slotId !== undefined ? TRAY_SLOTS[hint.target.slotId].x + 0.5 : st.x + st.w / 2;
-          const sz = hint.target.slotId !== undefined ? TRAY_SLOTS[hint.target.slotId].y + 0.5 : st.y + st.h / 2;
+          const sx =
+            hint.target.slotId !== undefined
+              ? TRAY_SLOTS[hint.target.slotId].x + 0.5
+              : st.x + st.w / 2;
+          const sz =
+            hint.target.slotId !== undefined
+              ? TRAY_SLOTS[hint.target.slotId].y + 0.5
+              : st.y + st.h / 2;
           this.highlightRing.position.set(sx, 0.035, sz);
           const meshes = this.diorama.stationHighlightMeshes.get(st.id) ?? [];
           this.applyEmissivePulse(meshes, timeNow);
         }
       } else if (hint.target.kind === 'chef') {
-        this.highlightRing.position.set(snap.chef.x + 0.5, 0.035, snap.chef.y + 0.5);
+        this.highlightRing.position.set(this.chefSmoothX, 0.035, this.chefSmoothZ);
       }
     } else {
       this.highlightRing.visible = false;
     }
 
-    // Dotted paw-path markers when walking via mouse click
     while (this.pathGroup.children.length > 0) {
       const c = this.pathGroup.children[0] as THREE.Mesh;
       c.geometry.dispose();
@@ -726,20 +854,17 @@ export class ThreeGameRenderer {
     const ticketSafeX = compactLandscape ? Math.min(430, this.viewW * 0.56) : 540;
     const clockSafeY = compactLandscape ? 78 : 92;
 
-    // Keep clear of enlarged top-left order tickets & top-right clock/score pill
     if (y < ticketSafeY && x < ticketSafeX) {
       y = ticketSafeY;
     } else if (y < clockSafeY && x > this.viewW - 340) {
       y = clockSafeY;
     }
 
-    // Keep clear of bottom-center carry/action pills
     const bottomCenterSafe = compactLandscape ? 108 : 140;
-    if (y > this.viewH - bottomCenterSafe && Math.abs(x - cx) < 210) {
+    if (y > this.viewH - bottomCenterSafe && Math.abs(x - cx) < 220) {
       y = this.viewH - bottomCenterSafe;
     }
 
-    // Keep clear of mobile bottom-left virtual joystick & bottom-right action button
     if (this.touchControlsActive) {
       if (x < 168 && y > this.viewH - 168) {
         y = Math.min(y, this.viewH - 172);
@@ -752,7 +877,10 @@ export class ThreeGameRenderer {
     return { x, y, angleRad };
   }
 
-  private computeProjectedOverlay(snap: GameSnapshot): ProjectedOverlayData {
+  private computeProjectedOverlay(
+    snap: GameSnapshot,
+    localSlot: PlayerSlot
+  ): ProjectedOverlayData {
     const edgeMarkers: EdgeMarker[] = [];
     const bubbles: InWorldBubble[] = [];
     const progressBars: InWorldProgress[] = [];
@@ -766,7 +894,6 @@ export class ThreeGameRenderer {
       edgeInfo: { kind: EdgeMarkerKind; icon: string; badge: string; priority: number } | null,
       bubbleInfo: { text: string; tone: InWorldBubble['tone'] } | null
     ) => {
-      // Check body visibility near mid-height (wy * 0.55) so edge markers vanish the moment the cat enters view!
       const bodyProj = this.projectWorld(wx, Math.max(0.55, wy * 0.55), wz);
       const headProj = this.projectWorld(wx, wy, wz);
       if (bodyProj.inView || headProj.inView) {
@@ -794,11 +921,25 @@ export class ThreeGameRenderer {
       }
     };
 
-    // 1. Customers (overhead status/bubbles + off-screen direction markers!)
+    // 0. Multiplayer 1P / 2P / 3P overhead player tags!
+    if (snap.players.length > 1) {
+      for (const pl of snap.players) {
+        if (!pl.active) continue;
+        const pv = this.playerVisuals.get(pl.slot);
+        const px = pv ? pv.smoothX : pl.x + 0.5;
+        const pz = pv ? pv.smoothZ : pl.y + 0.5;
+        const tone = pl.slot === 1 ? 'p1' : pl.slot === 2 ? 'p2' : 'p3';
+        const label = pl.slot === localSlot ? `${pl.slot}P（自分）` : `${pl.slot}P`;
+        addTarget(`player-tag-${pl.slot}`, px, 1.85, pz, null, { text: label, tone });
+      }
+    }
+
+    // 1. Customers
     for (const c of snap.customers) {
       const badge = TABLES.find((t) => t.id === c.tableId)?.badge ?? `${c.tableId}`;
-      const wx = c.x + 0.5;
-      const wz = c.y + 0.5;
+      const ce = this.customerStands.get(c.uid);
+      const wx = ce ? ce.smoothX : c.x + 0.5;
+      const wz = ce ? ce.smoothZ : c.y + 0.5;
 
       if (c.state === 'waiting_tea') {
         addTarget(
@@ -847,26 +988,23 @@ export class ThreeGameRenderer {
           wx,
           1.72,
           wz,
-          holdingTheirTray
-            ? { kind: 'ready_food', icon: '🍽️', badge, priority: 10 }
-            : null,
-          { text: holdingTheirTray ? `${badge} 🍽️お届け！` : `${badge} ⏳${c.menuChoice}まち`, tone: holdingTheirTray ? 'ready' : 'wait' }
+          holdingTheirTray ? { kind: 'ready_food', icon: '🍽️', badge, priority: 10 } : null,
+          {
+            text: holdingTheirTray ? `${badge} 🍽️お届け！` : `${badge} ⏳${c.menuChoice}まち`,
+            tone: holdingTheirTray ? 'ready' : 'wait',
+          }
         );
       } else if (c.state === 'eating') {
-        addTarget(
-          `cust-${c.uid}`,
-          wx,
-          1.72,
-          wz,
-          null,
-          { text: c.bubbleText ?? '😋 もぐもぐ♪', tone: 'eat' }
-        );
+        addTarget(`cust-${c.uid}`, wx, 1.72, wz, null, {
+          text: c.bubbleText ?? '😋 もぐもぐ♪',
+          tone: 'eat',
+        });
       } else if (c.bubbleText) {
         addTarget(`cust-${c.uid}`, wx, 1.75, wz, null, { text: c.bubbleText, tone: 'speech' });
       }
     }
 
-    // 2. Dirty Tables (lime-green offscreen marker 🧼 + overhead badge)
+    // 2. Dirty tables
     for (const rt of snap.tables) {
       if (rt.dirty && rt.occupantUid === null) {
         const tbl = TABLES.find((t) => t.id === rt.tableId)!;
@@ -881,11 +1019,14 @@ export class ThreeGameRenderer {
       }
     }
 
-    // 3. Kitchen Trays (Ready food orange marker 🍽️ + undressed salad tag!)
+    // 3. Kitchen trays
     for (const tray of snap.trays) {
       const slot = TRAY_SLOTS[tray.slotId];
       const badge = TABLES.find((t) => t.id === tray.tableId)?.badge ?? `${tray.tableId}`;
-      const complete = this.engine.isTrayComplete(tray);
+      const complete =
+        (tray.sideState === 'salad_dressed' || tray.sideState === 'kobachi_done') &&
+        tray.hasSoup &&
+        tray.hasMain;
       if (complete) {
         addTarget(
           `tray-${tray.slotId}`,
@@ -903,30 +1044,21 @@ export class ThreeGameRenderer {
       }
     }
 
-    // 4. Chef speech bubble + memo relay offscreen pointer when player carries order slips
-    const chefWx = snap.chef.x + 0.5;
-    const chefWz = snap.chef.y + 0.5;
+    // 4. Chef bubble + memo pointer for local player
     addTarget(
       'chef-main',
-      chefWx,
+      this.chefSmoothX,
       1.95,
-      chefWz,
+      this.chefSmoothZ,
       snap.player.memos.length > 0
         ? { kind: 'chef_memo', icon: '📝', badge: `${snap.player.memos.length}件`, priority: 9 }
         : null,
       snap.chef.bubbleText ? { text: snap.chef.bubbleText, tone: 'chef' } : null
     );
 
-    // 5. Helpful offscreen kitchen pointers when carrying dirty/clean dishes
+    // 5. Sink / Cupboard pointers for local player
     if (snap.player.carry.kind === 'dirty_dishes') {
-      addTarget(
-        'guide-sink',
-        13.5,
-        1.2,
-        12.5,
-        { kind: 'wash', icon: '🫧', badge: '洗う', priority: 8 },
-        null
-      );
+      addTarget('guide-sink', 13.5, 1.2, 12.5, { kind: 'wash', icon: '🫧', badge: '洗う', priority: 8 }, null);
     } else if (snap.player.carry.kind === 'clean_dishes') {
       addTarget(
         'guide-cupboard',
@@ -938,7 +1070,7 @@ export class ThreeGameRenderer {
       );
     }
 
-    // 6. Stove cooking progress & player busy progress bars
+    // 6. Stove cooking & all active players' busy action progress bars
     const cookingOrder = snap.chefOrders.find((o) => o.status === 'cooking');
     if (cookingOrder) {
       const sp = this.projectWorld(20.5, 1.65, 16.0);
@@ -953,9 +1085,11 @@ export class ThreeGameRenderer {
         });
       }
     }
-    if (snap.player.busyAction) {
-      const act = snap.player.busyAction;
+    for (const pl of snap.players) {
+      if (!pl.active || !pl.busyAction) continue;
+      const act = pl.busyAction;
       const ap = this.projectWorld(act.x, 1.65, act.y);
+      if (!ap.inView) continue;
       const label =
         act.kind === 'dressing'
           ? '🥗 ドレッシング中…'
@@ -973,7 +1107,7 @@ export class ThreeGameRenderer {
       });
     }
 
-    // 7. Floating feedback effects
+    // 7. Floating feedback texts
     for (const ef of snap.effects) {
       const ep = this.projectWorld(ef.x, 1.85 + (1 - ef.life / ef.maxLife) * 0.7, ef.y);
       if (ep.inView) {
@@ -988,9 +1122,7 @@ export class ThreeGameRenderer {
       }
     }
 
-    // 8. De-overlap edge markers so two offscreen indicators never hide each other!
     this.resolveEdgeMarkerOverlaps(edgeMarkers);
-
     return { edgeMarkers, bubbles, progressBars, floatingTexts };
   }
 
@@ -1011,7 +1143,6 @@ export class ThreeGameRenderer {
           const dist = Math.hypot(dx, dy);
           if (dist < minDist) {
             const push = (minDist - dist) * 0.55;
-            // Push tangentially along whichever border they're sitting near
             const nearVerticalEdge =
               a.screenX <= padX + 10 || a.screenX >= this.viewW - padX - 10;
             if (nearVerticalEdge) {

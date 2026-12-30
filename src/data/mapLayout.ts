@@ -1,4 +1,4 @@
-import type { GridPoint, StationDef, TableDef, TraySlotDef } from '../types/game';
+import type { GridPoint, PlayerSlot, StationDef, TableDef, TraySlotDef } from '../types/game';
 
 /**
  * 『まめな食堂』2Dマップ定義（reference/見取り図.jpg 準拠）
@@ -53,6 +53,11 @@ export interface DecorRect {
 export const ENTRANCE_SPAWN: GridPoint = { x: 11, y: 28 };
 export const ENTRANCE_EXIT: GridPoint = { x: 12, y: 28 };
 export const PLAYER_SPAWN: GridPoint = { x: 11, y: 23 };
+export const PLAYER_SPAWNS: Record<PlayerSlot, GridPoint> = {
+  1: { x: 11, y: 23 },
+  2: { x: 12, y: 23 },
+  3: { x: 11, y: 24 },
+};
 export const CHEF_HOME: GridPoint = { x: 18, y: 15 };
 export const CHEF_STOVE_POS: GridPoint = { x: 19, y: 15 };
 export const CHEF_REGISTER_POS: GridPoint = { x: 15, y: 19 };

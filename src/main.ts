@@ -1,11 +1,24 @@
 import './style.css';
 import { loadAllCatSprites } from './assets/spriteLoader';
 import { SoundEngine } from './audio/soundEngine';
+import { DIFFICULTIES } from './data/difficulty';
 import { generateDailyMenu } from './data/menus';
-import { GameEngine } from './engine/gameEngine';
+import { createEmptyMetrics } from './engine/evaluator';
+import { GameEngine, type GameSnapshot } from './engine/gameEngine';
+import { MultiplayerManager } from './net/multiplayerManager';
+import { pickRandomPasscode } from './net/passcode';
+import type { NetWorldSnapshot } from './net/protocol';
 import { OverlayRenderer } from './render/overlayRenderer';
 import { ThreeGameRenderer } from './render/three/threeGameRenderer';
-import type { DailyMenu, DifficultyKey, ScreenId } from './types/game';
+import type {
+  ChefEntity,
+  CustomerEntity,
+  DailyMenu,
+  DifficultyKey,
+  PlayerEntity,
+  PlayerSlot,
+  ScreenId,
+} from './types/game';
 import { TouchControls } from './ui/touchControls';
 import { UIController } from './ui/uiController';
 
@@ -26,12 +39,24 @@ async function bootstrap(): Promise<void> {
   let currentMenu: DailyMenu = generateDailyMenu();
   let userPaused = false;
 
+  // Co-op lobby & guest sync state
+  let lobbyFlowMode: 'host' | 'guest' = 'host';
+  let passcodeSelection: string[] = [];
+  let latestGuestNetState: NetWorldSnapshot | null = null;
+  let lastGuestSeq = 0;
+  let netBroadcastAccum = 0;
+  const guestKeysHeld = new Set<string>();
+  let guestAnalogX = 0;
+  let guestAnalogY = 0;
+
   const syncStageSize = () => {
-    const w = stage.clientWidth || window.innerWidth;
-    const h = stage.clientHeight || window.innerHeight;
+    // Use offsetWidth/offsetHeight (un-transformed logical dimensions) so 90° virtual landscape sizes cleanly!
+    const w = stage.offsetWidth || stage.clientWidth || window.innerWidth;
+    const h = stage.offsetHeight || stage.clientHeight || window.innerHeight;
     renderer3D.resize(w, h);
     overlay.resize(w, h);
     renderer3D.setTouchControlsActive(touchControls.isTouchActive());
+    renderer3D.setVirtualLandscape(touchControls.isVirtualLandscape());
   };
 
   // ---- Cross-browser Fullscreen API + Landscape Orientation Lock + iOS PWA Hint ----
@@ -64,26 +89,37 @@ async function bootstrap(): Promise<void> {
     window.matchMedia?.('(display-mode: standalone)').matches ||
     Boolean((navigator as unknown as { standalone?: boolean }).standalone);
 
-  const enterFullscreen = async (): Promise<void> => {
-    if (isFullscreenActive() || !supportsFullscreenApi()) return;
+  const raceTimeout = <T>(p: Promise<T> | void, ms: number): Promise<void> =>
+    Promise.race([
+      Promise.resolve(p).then(() => undefined).catch(() => undefined),
+      new Promise<void>((r) => window.setTimeout(r, ms)),
+    ]);
+
+  const enterFullscreen = async (): Promise<boolean> => {
+    if (!supportsFullscreenApi()) return false;
     try {
-      if (fsRoot.requestFullscreen) {
-        await fsRoot.requestFullscreen();
-      } else if (fsRoot.webkitRequestFullscreen) {
-        await fsRoot.webkitRequestFullscreen();
-      } else if (fsRoot.msRequestFullscreen) {
-        await fsRoot.msRequestFullscreen();
+      if (!isFullscreenActive()) {
+        if (fsRoot.requestFullscreen) {
+          await raceTimeout(fsRoot.requestFullscreen(), 350);
+        } else if (fsRoot.webkitRequestFullscreen) {
+          await raceTimeout(fsRoot.webkitRequestFullscreen(), 350);
+        } else if (fsRoot.msRequestFullscreen) {
+          await raceTimeout(fsRoot.msRequestFullscreen(), 350);
+        }
       }
       try {
         const ori = screen.orientation as ScreenOrientation & {
           lock?: (orientation: string) => Promise<void>;
         };
-        await ori?.lock?.('landscape');
+        if (ori?.lock) {
+          await raceTimeout(ori.lock('landscape'), 250);
+        }
       } catch {
-        // Orientation lock unsupported on this browser/device — safely ignored
+        // Orientation lock unsupported — caller checks viewport dimensions & falls back cleanly
       }
+      return isFullscreenActive();
     } catch {
-      // Fullscreen rejected or unsupported — safely ignored
+      return false;
     }
   };
 
@@ -119,7 +155,6 @@ async function bootstrap(): Promise<void> {
       playFsBtn.title = active ? '全画面を解除' : '全画面表示にする';
     }
 
-    // Show subtle 1-line iOS Safari PWA hint ONLY on iOS Safari when NOT already fullscreen/standalone
     if (iosPwaHint) {
       const ua = navigator.userAgent || '';
       const isIos =
@@ -153,31 +188,136 @@ async function bootstrap(): Promise<void> {
   document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
   updateFullscreenUi();
 
+  // ---- PeerJS Multiplayer Manager ----
+  const net = new MultiplayerManager({
+    onStatus: (text, isError) => {
+      ui.setLobbyStatus(text, Boolean(isError));
+    },
+    onLobbyUpdated: (info) => {
+      selectedDifficulty = info.difficulty;
+      ui.renderWaitingLobby(info);
+      currentScreen = 'lobby';
+    },
+    onStartMenu: (menu, difficulty, playerCount) => {
+      currentMenu = menu;
+      selectedDifficulty = difficulty;
+      ui.updateMenuBoard(menu, difficulty);
+      ui.setMenuRoleMode('guest', playerCount);
+      currentScreen = 'menu';
+      ui.showScreen('menu');
+    },
+    onStartGame: (menu, difficulty) => {
+      sound.unlock();
+      sound.play('get');
+      sound.startBgm();
+      currentMenu = menu;
+      selectedDifficulty = difficulty;
+      latestGuestNetState = null;
+      lastGuestSeq = 0;
+      ui.clearOrderTickets();
+      ui.updateMenuBoard(menu, difficulty);
+      renderer3D.resetForNewShift();
+      currentScreen = 'play';
+      ui.showScreen('play');
+      ui.setPauseVisible(false);
+      requestAnimationFrame(syncStageSize);
+      ui.showToast(`☀️ 営業スタート！あなたは ${net.mySlot}P だにゃ♪`);
+    },
+    onWorldState: (state) => {
+      if (state.seq <= lastGuestSeq) return;
+      lastGuestSeq = state.seq;
+      latestGuestNetState = state;
+      for (const sfx of state.sounds) {
+        sound.play(sfx);
+      }
+      if (state.toast) {
+        ui.showToast(state.toast);
+      }
+    },
+    onGameResult: (result) => {
+      sound.stopBgm();
+      touchControls.resetJoystick();
+      currentScreen = 'result';
+      ui.showResult(result, 'guest', true);
+    },
+    onReturnLobby: () => {
+      sound.stopBgm();
+      touchControls.resetJoystick();
+      currentScreen = 'lobby';
+      ui.showScreen('lobby');
+    },
+    onGuestInput: (slot, ix, iy) => {
+      engine.setRemotePlayerInput(slot, ix, iy);
+    },
+    onGuestAction: (slot) => {
+      engine.triggerPlayerInteract(slot);
+    },
+    onGuestClick: (slot, wx, wz) => {
+      engine.handlePlayerMapClick(slot, wx, wz);
+    },
+    onGuestDisconnected: (slot) => {
+      if (currentScreen === 'play' && !engine.finished) {
+        engine.removeGuestPlayer(slot);
+      } else {
+        ui.setLobbyStatus(`${slot}P がお部屋から退出しました`);
+      }
+    },
+    onHostDisconnected: () => {
+      sound.stopBgm();
+      touchControls.resetJoystick();
+      net.leaveRoom();
+      ui.showToast('ホストとの接続が切れました。タイトルへ戻ります');
+      currentScreen = 'title';
+      ui.showScreen('title');
+    },
+  });
+
+  // ---- Touch Controls + 1-Tap Landscape / Virtual 90° Mode ----
   const touchControls = new TouchControls({
     onMove: (x, y) => {
-      if (currentScreen === 'play' && !engine.paused && !engine.finished) {
+      if (currentScreen !== 'play') {
+        engine.setAnalogInput(0, 0);
+        guestAnalogX = 0;
+        guestAnalogY = 0;
+        return;
+      }
+      if (net.role === 'guest') {
+        guestAnalogX = x;
+        guestAnalogY = y;
+      } else if (!engine.paused && !engine.finished) {
         engine.setAnalogInput(x, y);
       } else {
         engine.setAnalogInput(0, 0);
       }
     },
     onAction: () => {
-      if (currentScreen === 'play' && !engine.paused && !engine.finished) {
-        sound.unlock();
+      if (currentScreen !== 'play') return;
+      sound.unlock();
+      if (net.role === 'guest') {
+        net.sendGuestAction();
+      } else if (!engine.paused && !engine.finished) {
         engine.triggerKeyboardInteract();
       }
     },
     onOrientationLockChange: (isPortraitBlocked) => {
-      if (currentScreen === 'play' && !engine.finished) {
+      if (currentScreen === 'play' && net.role !== 'guest' && !engine.finished) {
         engine.setPaused(isPortraitBlocked || userPaused);
       }
       if (!isPortraitBlocked && currentScreen === 'play') {
         requestAnimationFrame(syncStageSize);
       }
     },
+    onVirtualLandscapeChange: (active) => {
+      renderer3D.setVirtualLandscape(active);
+      requestAnimationFrame(syncStageSize);
+      window.setTimeout(syncStageSize, 80);
+    },
+    onTryNativeFullscreen: async () => {
+      sound.unlock();
+      return enterFullscreen();
+    },
   });
 
-  // Prevent long-press context menu on mobile inside play stage
   stage.addEventListener('contextmenu', (e) => e.preventDefault());
 
   ui.setAssetStatus('島ねこ13匹をお迎え中…', false);
@@ -197,18 +337,131 @@ async function bootstrap(): Promise<void> {
     (result) => {
       sound.stopBgm();
       touchControls.resetJoystick();
+      if (net.role === 'host') {
+        net.broadcastGameResult(result);
+      }
       currentScreen = 'result';
-      ui.showResult(result);
+      ui.showResult(result, net.role, net.isMultiplayer());
     }
   );
 
-  // Unlock iOS/Android audio immediately on first pointer/touch interaction anywhere
   const primeAudioOnce = () => {
     sound.unlock();
   };
   window.addEventListener('pointerdown', primeAudioOnce, { passive: true, once: true });
 
-  // Difficulty selector
+  // ---- Title Screen Mode Toggle (Solo vs Co-op) ----
+  const tabSolo = document.getElementById('tab-mode-solo');
+  const tabCoop = document.getElementById('tab-mode-coop');
+  const panelSolo = document.getElementById('panel-mode-solo');
+  const panelCoop = document.getElementById('panel-mode-coop');
+
+  tabSolo?.addEventListener('click', () => {
+    sound.unlock();
+    sound.play('orderPop');
+    tabSolo.classList.add('mode-tab-active');
+    tabCoop?.classList.remove('mode-tab-active');
+    panelSolo?.classList.remove('hidden');
+    panelCoop?.classList.add('hidden');
+  });
+
+  tabCoop?.addEventListener('click', () => {
+    sound.unlock();
+    sound.play('orderPop');
+    tabCoop.classList.add('mode-tab-active');
+    tabSolo?.classList.remove('mode-tab-active');
+    panelCoop?.classList.remove('hidden');
+    panelSolo?.classList.add('hidden');
+  });
+
+  // ---- Co-op Passcode Picker & Lobby Events ----
+  ui.initIngredientGrid((ingId) => {
+    sound.unlock();
+    sound.play('orderPop');
+    if (passcodeSelection.length >= 3) return;
+    passcodeSelection.push(ingId);
+    ui.renderPasscodeSlots(passcodeSelection);
+  });
+
+  document.getElementById('btn-coop-host')?.addEventListener('click', () => {
+    sound.unlock();
+    sound.play('orderPop');
+    lobbyFlowMode = 'host';
+    passcodeSelection = pickRandomPasscode();
+    ui.setLobbyStatus('');
+    ui.showLobbyPasscodeStep('host', passcodeSelection);
+    currentScreen = 'lobby';
+  });
+
+  document.getElementById('btn-coop-guest')?.addEventListener('click', () => {
+    sound.unlock();
+    sound.play('orderPop');
+    lobbyFlowMode = 'guest';
+    passcodeSelection = [];
+    ui.setLobbyStatus('');
+    ui.showLobbyPasscodeStep('guest', passcodeSelection);
+    currentScreen = 'lobby';
+  });
+
+  document.getElementById('btn-pass-clear')?.addEventListener('click', () => {
+    sound.play('orderPop');
+    passcodeSelection = [];
+    ui.setLobbyStatus('');
+    ui.renderPasscodeSlots(passcodeSelection);
+  });
+
+  document.getElementById('btn-pass-random')?.addEventListener('click', () => {
+    sound.play('orderPop');
+    passcodeSelection = pickRandomPasscode();
+    ui.setLobbyStatus('');
+    ui.renderPasscodeSlots(passcodeSelection);
+  });
+
+  document.getElementById('btn-pass-submit')?.addEventListener('click', () => {
+    if (passcodeSelection.length < 3) return;
+    sound.unlock();
+    sound.play('get');
+    if (lobbyFlowMode === 'host') {
+      net.createRoom(passcodeSelection, selectedDifficulty);
+    } else {
+      net.joinRoom(passcodeSelection);
+    }
+  });
+
+  // Lobby Difficulty Selector (Host)
+  const lobbyDiffBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-lobby-diff]'));
+  lobbyDiffBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (net.role !== 'host') return;
+      sound.play('orderPop');
+      selectedDifficulty = (btn.dataset.lobbyDiff as DifficultyKey) || 'normal';
+      net.setHostDifficulty(selectedDifficulty);
+    });
+  });
+
+  document.getElementById('btn-lobby-start')?.addEventListener('click', () => {
+    if (net.role !== 'host') return;
+    sound.unlock();
+    sound.play('orderPop');
+    currentMenu = generateDailyMenu();
+    ui.updateMenuBoard(currentMenu, selectedDifficulty);
+    ui.setMenuRoleMode('host', net.getActiveSlots().length);
+    net.broadcastStartMenu(currentMenu, selectedDifficulty);
+    currentScreen = 'menu';
+    ui.showScreen('menu');
+  });
+
+  const leaveLobbyToTitle = () => {
+    sound.stopBgm();
+    net.leaveRoom();
+    currentScreen = 'title';
+    ui.showScreen('title');
+  };
+
+  document.getElementById('btn-lobby-back')?.addEventListener('click', leaveLobbyToTitle);
+  document.getElementById('btn-lobby-leave')?.addEventListener('click', leaveLobbyToTitle);
+
+  // ---- Solo Difficulty Selector & Menu Navigation ----
   const diffButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.diff-card'));
   diffButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -219,32 +472,35 @@ async function bootstrap(): Promise<void> {
     });
   });
 
-  // Title -> Menu chalkboard (also unlocks mobile audio on title tap!)
   document.getElementById('btn-to-menu')?.addEventListener('click', () => {
     sound.unlock();
     sound.play('orderPop');
+    net.leaveRoom();
     currentMenu = generateDailyMenu();
     ui.updateMenuBoard(currentMenu, selectedDifficulty);
+    ui.setMenuRoleMode('solo', 1);
     currentScreen = 'menu';
     ui.showScreen('menu');
   });
 
-  // Reroll daily menu
   document.getElementById('btn-reroll-menu')?.addEventListener('click', () => {
+    if (net.role === 'guest') return;
     sound.unlock();
     sound.play('orderPop');
     currentMenu = generateDailyMenu();
     ui.updateMenuBoard(currentMenu, selectedDifficulty);
+    if (net.role === 'host') {
+      net.broadcastStartMenu(currentMenu, selectedDifficulty);
+    }
   });
 
-  // Start 5-minute 3D diorama shift!
+  // Start 5-minute shift (Solo or Host Co-op!)
   const startGameplay = () => {
-    // Synchronous iOS/Android WebAudio unlock & BGM loop start inside tap handler!
+    if (net.role === 'guest') return;
     sound.unlock();
     sound.play('get');
     sound.startBgm();
 
-    // On mobile touch browsers that support Fullscreen API, automatically request fullscreen on start tap!
     if (touchControls.isTouchActive() && supportsFullscreenApi() && !isFullscreenActive()) {
       void enterFullscreen();
     }
@@ -252,34 +508,58 @@ async function bootstrap(): Promise<void> {
     userPaused = false;
     ui.clearOrderTickets();
     ui.updateMenuBoard(currentMenu, selectedDifficulty);
-    engine.startNewShift(selectedDifficulty, currentMenu);
+    const activeSlots = net.getActiveSlots();
+    engine.startNewShift(selectedDifficulty, currentMenu, activeSlots);
     if (touchControls.isPortraitBlocked()) {
       engine.setPaused(true);
     }
     renderer3D.resetForNewShift();
+
+    if (net.role === 'host') {
+      net.broadcastStartGame(currentMenu, selectedDifficulty);
+    }
+
     currentScreen = 'play';
     ui.showScreen('play');
     ui.setPauseVisible(false);
     requestAnimationFrame(syncStageSize);
-    ui.showToast('☀️ のれんを出しました！まめな食堂ランチ営業スタート♪');
+    ui.showToast(
+      activeSlots.length > 1
+        ? `☀️ みんなで営業スタート！（${activeSlots.length}人協力・あなたは1P）`
+        : '☀️ のれんを出しました！まめな食堂ランチ営業スタート♪'
+    );
   };
 
   document.getElementById('btn-start-game')?.addEventListener('click', startGameplay);
 
   // Result buttons
   document.getElementById('btn-retry')?.addEventListener('click', () => {
+    if (net.role === 'guest') return;
     sound.unlock();
     sound.play('orderPop');
     currentMenu = generateDailyMenu();
     ui.updateMenuBoard(currentMenu, selectedDifficulty);
+    ui.setMenuRoleMode(net.role, net.getActiveSlots().length);
+    if (net.role === 'host') {
+      net.broadcastStartMenu(currentMenu, selectedDifficulty);
+    }
     currentScreen = 'menu';
     ui.showScreen('menu');
+  });
+
+  document.getElementById('btn-result-lobby')?.addEventListener('click', () => {
+    if (net.role !== 'host') return;
+    sound.play('orderPop');
+    net.broadcastReturnLobby();
+    currentScreen = 'lobby';
+    ui.showScreen('lobby');
   });
 
   const backToTitle = () => {
     sound.stopBgm();
     userPaused = false;
     touchControls.resetJoystick();
+    net.leaveRoom();
     engine.setPaused(true);
     currentScreen = 'title';
     ui.setPauseVisible(false);
@@ -289,7 +569,7 @@ async function bootstrap(): Promise<void> {
   document.getElementById('btn-back-title')?.addEventListener('click', backToTitle);
   document.getElementById('btn-quit-title')?.addEventListener('click', backToTitle);
 
-  // Compact top-right icon buttons
+  // Top-right play HUD buttons
   document.getElementById('btn-peek-menu')?.addEventListener('click', () => {
     sound.unlock();
     sound.play('orderPop');
@@ -304,7 +584,15 @@ async function bootstrap(): Promise<void> {
   });
 
   const togglePause = () => {
-    if (currentScreen !== 'play' || engine.finished) return;
+    if (currentScreen !== 'play') return;
+    if (net.role === 'guest') {
+      userPaused = !userPaused;
+      ui.setPauseVisible(userPaused);
+      document.getElementById('btn-finish-early')?.classList.add('hidden');
+      return;
+    }
+    if (engine.finished) return;
+    document.getElementById('btn-finish-early')?.classList.remove('hidden');
     userPaused = !userPaused;
     engine.setPaused(userPaused || touchControls.isPortraitBlocked());
     ui.setPauseVisible(userPaused);
@@ -319,12 +607,13 @@ async function bootstrap(): Promise<void> {
   document.getElementById('btn-pause')?.addEventListener('click', togglePause);
   document.getElementById('btn-resume')?.addEventListener('click', togglePause);
   document.getElementById('btn-finish-early')?.addEventListener('click', () => {
+    if (net.role === 'guest') return;
     userPaused = false;
     ui.setPauseVisible(false);
     engine.finishShiftNow();
   });
 
-  // Keyboard controls
+  // Keyboard controls (Solo, Host, AND Guest!)
   window.addEventListener('keydown', (e) => {
     if (currentScreen !== 'play') return;
     if (e.code === 'Escape' || e.code === 'KeyP') {
@@ -332,8 +621,6 @@ async function bootstrap(): Promise<void> {
       togglePause();
       return;
     }
-    if (engine.paused || engine.finished) return;
-
     if (
       e.code === 'ArrowUp' ||
       e.code === 'ArrowDown' ||
@@ -345,37 +632,54 @@ async function bootstrap(): Promise<void> {
       e.preventDefault();
     }
 
+    if (net.role === 'guest') {
+      if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
+        sound.unlock();
+        net.sendGuestAction();
+        return;
+      }
+      guestKeysHeld.add(e.code);
+      return;
+    }
+
+    if (engine.paused || engine.finished) return;
     if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
       sound.unlock();
       engine.triggerKeyboardInteract();
       return;
     }
-
     engine.setKeyState(e.code, true);
   });
 
   window.addEventListener('keyup', (e) => {
     engine.setKeyState(e.code, false);
+    guestKeysHeld.delete(e.code);
   });
 
   window.addEventListener('blur', () => {
     engine.clearKeys();
+    guestKeysHeld.clear();
+    guestAnalogX = 0;
+    guestAnalogY = 0;
     touchControls.resetJoystick();
   });
 
   // Three.js Raycaster pointer click / tap movement & smart interact
   canvas.addEventListener('pointerdown', (e) => {
-    if (currentScreen !== 'play' || engine.paused || engine.finished) return;
+    if (currentScreen !== 'play') return;
+    if (net.role !== 'guest' && (engine.paused || engine.finished)) return;
     e.preventDefault();
     sound.unlock();
     document.getElementById('menu-popover')?.classList.add('hidden');
     const world = renderer3D.screenToWorld(e.clientX, e.clientY);
-    if (world) {
+    if (!world) return;
+    if (net.role === 'guest') {
+      net.sendGuestClick(world.x, world.y);
+    } else {
       engine.handleMapClick(world.x, world.y);
     }
   });
 
-  // Responsive full-window Resize & Orientation Listeners
   const ro = new ResizeObserver(() => {
     if (currentScreen === 'play') {
       syncStageSize();
@@ -399,6 +703,117 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  /** Convert Host NetWorldSnapshot into renderable GameSnapshot on Guest clients */
+  const buildGuestSnapshot = (st: NetWorldSnapshot, localSlot: PlayerSlot): GameSnapshot => {
+    const players: PlayerEntity[] = st.players.map((np) => ({
+      slot: np.slot,
+      active: np.active,
+      x: np.x,
+      y: np.y,
+      vx: 0,
+      vy: 0,
+      inputX: 0,
+      inputY: 0,
+      facing: np.facing,
+      animTime: np.animTime,
+      isMoving: np.isMoving,
+      carry: np.carry,
+      memos: np.memos,
+      path: [],
+      pendingInteractTarget: null,
+      busyAction: np.busyAction,
+      activeHint: np.activeHint,
+      footstepAccum: 0,
+    }));
+    const localPlayer =
+      players.find((p) => p.slot === localSlot) ??
+      players[0] ?? {
+        slot: localSlot,
+        active: true,
+        x: 11,
+        y: 23,
+        vx: 0,
+        vy: 0,
+        inputX: 0,
+        inputY: 0,
+        facing: 1,
+        animTime: 0,
+        isMoving: false,
+        carry: { kind: 'empty' },
+        memos: [],
+        path: [],
+        pendingInteractTarget: null,
+        busyAction: null,
+        activeHint: null,
+        footstepAccum: 0,
+      };
+
+    const chef: ChefEntity = {
+      x: st.chef.x,
+      y: st.chef.y,
+      facing: st.chef.facing,
+      state: st.chef.state,
+      path: st.chef.isWalking ? [{ x: st.chef.x, y: st.chef.y }] : [],
+      activeOrderId: null,
+      activeCustomerUid: null,
+      actionTimer: 0,
+      animTime: st.chef.animTime,
+      bubbleText: st.chef.bubbleText,
+      bubbleTimer: st.chef.bubbleText ? 1 : 0,
+    };
+
+    const customers: CustomerEntity[] = st.customers.map((nc) => ({
+      uid: nc.uid,
+      catId: nc.catId,
+      tableId: nc.tableId,
+      seatIndex: 0,
+      x: nc.x,
+      y: nc.y,
+      facing: nc.facing,
+      state: nc.state,
+      resumeState: 'waiting_tea',
+      menuChoice: nc.menuChoice,
+      path: nc.isWalking ? [{ x: nc.x, y: nc.y }] : [],
+      stateTimer: nc.stateTimer,
+      idleTimer: 0,
+      animTime: nc.animTime,
+      bubbleText: nc.bubbleText,
+      bubbleTimer: nc.bubbleText ? 1 : 0,
+      seatedAt: 0,
+      teaServedAt: 0,
+      orderReadyAt: 0,
+      orderTakenAt: 0,
+      foodServedAt: 0,
+      registerQueueSlot: -1,
+      hadDistractionThisWait: false,
+    }));
+
+    const metrics = createEmptyMetrics();
+    metrics.mealsServed = st.mealsServed;
+    metrics.checkoutsCompleted = st.checkoutsCompleted;
+
+    return {
+      elapsedSec: st.elapsedSec,
+      remainingSec: st.remainingSec,
+      clockText: st.clockText,
+      isLastOrder: st.isLastOrder,
+      paused: st.paused,
+      finished: st.finished,
+      difficulty: DIFFICULTIES[selectedDifficulty],
+      menu: currentMenu,
+      player: localPlayer,
+      players,
+      chef,
+      customers,
+      tables: st.tables,
+      trays: st.trays,
+      chefOrders: st.chefOrders,
+      effects: st.effects,
+      metrics,
+      activeHint: localPlayer.activeHint,
+    };
+  };
+
   // Main 60fps loop
   let lastTs = performance.now();
   let hudAccum = 0;
@@ -408,16 +823,54 @@ async function bootstrap(): Promise<void> {
     lastTs = ts;
 
     if (currentScreen === 'play') {
-      engine.update(dt);
-      const projected = renderer3D.render(dt, ts / 1000);
-      overlay.render(projected, ts / 1000);
+      if (net.role === 'guest') {
+        // Compute local guest movement vector (keyboard or virtual joystick) & send at ~25Hz
+        let gx = 0;
+        let gy = 0;
+        if (guestKeysHeld.has('KeyW') || guestKeysHeld.has('ArrowUp')) gy -= 1;
+        if (guestKeysHeld.has('KeyS') || guestKeysHeld.has('ArrowDown')) gy += 1;
+        if (guestKeysHeld.has('KeyA') || guestKeysHeld.has('ArrowLeft')) gx -= 1;
+        if (guestKeysHeld.has('KeyD') || guestKeysHeld.has('ArrowRight')) gx += 1;
+        if (gx === 0 && gy === 0 && (Math.abs(guestAnalogX) > 0.12 || Math.abs(guestAnalogY) > 0.12)) {
+          gx = guestAnalogX;
+          gy = guestAnalogY;
+        }
+        net.sendGuestInput(gx, gy);
 
-      hudAccum += dt;
-      if (hudAccum >= 0.08) {
-        hudAccum = 0;
-        const snap = engine.getSnapshot();
-        ui.updateHud(snap);
-        touchControls.updateActionHint(snap.activeHint, Boolean(snap.player.busyAction));
+        if (latestGuestNetState) {
+          const guestSnap = buildGuestSnapshot(latestGuestNetState, net.mySlot);
+          const projected = renderer3D.render(dt, ts / 1000, guestSnap, net.mySlot, true);
+          overlay.render(projected, ts / 1000);
+
+          hudAccum += dt;
+          if (hudAccum >= 0.08) {
+            hudAccum = 0;
+            ui.updateHud(guestSnap);
+            touchControls.updateActionHint(guestSnap.activeHint, Boolean(guestSnap.player.busyAction));
+          }
+        }
+      } else {
+        // Solo or Host (authoritative simulation)
+        engine.update(dt);
+        const snap = engine.getSnapshot(1);
+        const projected = renderer3D.render(dt, ts / 1000, snap, 1, false);
+        overlay.render(projected, ts / 1000);
+
+        // Broadcast Host state to Guests at ~20Hz
+        if (net.role === 'host') {
+          netBroadcastAccum += dt;
+          if (netBroadcastAccum >= 0.05) {
+            netBroadcastAccum = 0;
+            net.broadcastWorldState(engine.buildNetSnapshot());
+          }
+        }
+
+        hudAccum += dt;
+        if (hudAccum >= 0.08) {
+          hudAccum = 0;
+          ui.updateHud(snap);
+          touchControls.updateActionHint(snap.activeHint, Boolean(snap.player.busyAction));
+        }
       }
     }
 

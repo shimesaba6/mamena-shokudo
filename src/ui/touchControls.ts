@@ -2,11 +2,11 @@ import type { InteractHint } from '../types/game';
 
 /**
  * スマホ横持ちプレイ用バーチャルコントローラー（左下ジョイスティック＋右下アクションボタン）
- * および縦画面（ポートレート）時の横向き案内制御。
- * タッチ端末検出時に自動表示され、マルチタッチ（移動しながらアクション）に対応。
+ * および縦画面時の「ワンタップ横向き・全画面」＆「仮想横向きモード（90度回転＋入力座標補正）」制御。
  */
 
 export class TouchControls {
+  private appRoot: HTMLElement;
   private container: HTMLElement;
   private joyZone: HTMLElement;
   private joyKnob: HTMLElement;
@@ -14,9 +14,12 @@ export class TouchControls {
   private actionIconEl: HTMLElement;
   private actionLabelEl: HTMLElement;
   private rotateOverlay: HTMLElement;
+  private forceLandscapeBtn: HTMLButtonElement | null;
+  private exitVirtualBtns: HTMLButtonElement[];
 
   private isTouchDevice = false;
   private sawTouchInput = false;
+  private virtualLandscape = false;
   private activePointerId: number | null = null;
   private originX = 0;
   private originY = 0;
@@ -25,6 +28,8 @@ export class TouchControls {
   private onMove: (x: number, y: number) => void;
   private onAction: () => void;
   private onOrientationLockChange: (isPortraitBlocked: boolean) => void;
+  private onVirtualLandscapeChange: (active: boolean) => void;
+  private onTryNativeFullscreen: () => Promise<boolean>;
 
   private portraitBlocked = false;
 
@@ -32,11 +37,16 @@ export class TouchControls {
     onMove: (x: number, y: number) => void;
     onAction: () => void;
     onOrientationLockChange: (isPortraitBlocked: boolean) => void;
+    onVirtualLandscapeChange: (active: boolean) => void;
+    onTryNativeFullscreen: () => Promise<boolean>;
   }) {
     this.onMove = opts.onMove;
     this.onAction = opts.onAction;
     this.onOrientationLockChange = opts.onOrientationLockChange;
+    this.onVirtualLandscapeChange = opts.onVirtualLandscapeChange;
+    this.onTryNativeFullscreen = opts.onTryNativeFullscreen;
 
+    this.appRoot = document.getElementById('app')!;
     this.container = document.getElementById('touch-controls')!;
     this.joyZone = document.getElementById('virtual-joystick')!;
     this.joyKnob = document.getElementById('joystick-knob')!;
@@ -44,10 +54,15 @@ export class TouchControls {
     this.actionIconEl = document.getElementById('touch-action-icon')!;
     this.actionLabelEl = document.getElementById('touch-action-label')!;
     this.rotateOverlay = document.getElementById('rotate-overlay')!;
+    this.forceLandscapeBtn = document.getElementById('btn-force-landscape') as HTMLButtonElement | null;
+    this.exitVirtualBtns = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.btn-exit-virtual-landscape')
+    );
 
     this.detectTouchCapability();
     this.bindJoystickEvents();
     this.bindActionButton();
+    this.bindLandscapeButtons();
     this.updateOrientationState();
 
     window.addEventListener('resize', () => {
@@ -58,9 +73,8 @@ export class TouchControls {
       window.setTimeout(() => {
         this.detectTouchCapability();
         this.updateOrientationState();
-      }, 80);
+      }, 90);
     });
-    // Also reveal seamlessly if a hybrid laptop user actually touches the screen
     window.addEventListener(
       'pointerdown',
       (e) => {
@@ -75,7 +89,11 @@ export class TouchControls {
   }
 
   public isTouchActive(): boolean {
-    return this.isTouchDevice;
+    return this.isTouchDevice || this.virtualLandscape;
+  }
+
+  public isVirtualLandscape(): boolean {
+    return this.virtualLandscape;
   }
 
   public isPortraitBlocked(): boolean {
@@ -83,19 +101,72 @@ export class TouchControls {
   }
 
   private detectTouchCapability(): void {
-    // Primary pointer is coarse on phones/tablets & mobile DevTools, while staying false on PC mouse/trackpad
     const primaryCoarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
     const touchPts = (navigator.maxTouchPoints ?? 0) > 0;
     const mobileViewport = Math.min(window.innerWidth, window.innerHeight) <= 560;
-    const detected = primaryCoarse || this.sawTouchInput || (touchPts && mobileViewport);
+    const detected =
+      primaryCoarse || this.sawTouchInput || this.virtualLandscape || (touchPts && mobileViewport);
 
     this.isTouchDevice = detected;
     this.container.classList.toggle('touch-visible', detected);
   }
 
+  private setVirtualLandscape(active: boolean): void {
+    if (this.virtualLandscape === active) return;
+    this.virtualLandscape = active;
+    this.appRoot.classList.toggle('virtual-landscape', active);
+    document.body.classList.toggle('virtual-landscape-body', active);
+    for (const btn of this.exitVirtualBtns) {
+      btn.classList.toggle('hidden', !active);
+    }
+    this.detectTouchCapability();
+    this.updateOrientationState();
+    this.onVirtualLandscapeChange(active);
+  }
+
+  private bindLandscapeButtons(): void {
+    this.forceLandscapeBtn?.addEventListener('click', async () => {
+      // Stage 1: Try native Fullscreen API + screen.orientation.lock('landscape') with hard timeout guard
+      await Promise.race([
+        this.onTryNativeFullscreen().catch(() => false),
+        new Promise<boolean>((r) => window.setTimeout(() => r(false), 450)),
+      ]);
+
+      // Brief settle window to see if the OS/browser genuinely rotated into native landscape
+      await new Promise((r) => window.setTimeout(r, 120));
+
+      if (window.innerWidth > window.innerHeight) {
+        // Native landscape succeeded!
+        this.setVirtualLandscape(false);
+        this.updateOrientationState();
+      } else {
+        // Stage 2: Smooth 90° Virtual Landscape Mode fallback (iPhone Safari / locked OS / webviews!)
+        this.setVirtualLandscape(true);
+      }
+    });
+
+    for (const btn of this.exitVirtualBtns) {
+      btn.addEventListener('click', () => {
+        this.setVirtualLandscape(false);
+      });
+    }
+  }
+
   private updateOrientationState(): void {
     const isPortrait = window.innerHeight > window.innerWidth;
-    const shouldBlock = this.isTouchDevice && isPortrait;
+
+    // If user physically rotated device to real landscape, automatically exit Virtual Landscape Mode!
+    if (!isPortrait && this.virtualLandscape) {
+      this.virtualLandscape = false;
+      this.appRoot.classList.remove('virtual-landscape');
+      document.body.classList.remove('virtual-landscape-body');
+      for (const btn of this.exitVirtualBtns) {
+        btn.classList.add('hidden');
+      }
+      this.onVirtualLandscapeChange(false);
+    }
+
+    const shouldBlock = this.isTouchDevice && isPortrait && !this.virtualLandscape;
     this.rotateOverlay.classList.toggle('hidden', !shouldBlock);
     if (shouldBlock !== this.portraitBlocked) {
       this.portraitBlocked = shouldBlock;
@@ -139,8 +210,13 @@ export class TouchControls {
   }
 
   private updateKnobFromPoint(cx: number, cy: number): void {
-    const dx = cx - this.originX;
-    const dy = cy - this.originY;
+    const rawDx = cx - this.originX;
+    const rawDy = cy - this.originY;
+
+    // Exact 90° CW inverse rotation compensation when Virtual Landscape Mode is active!
+    const dx = this.virtualLandscape ? rawDy : rawDx;
+    const dy = this.virtualLandscape ? -rawDx : rawDy;
+
     const dist = Math.hypot(dx, dy);
     const clamped = Math.min(this.maxRadius, dist);
     const angle = Math.atan2(dy, dx);
@@ -179,7 +255,7 @@ export class TouchControls {
   }
 
   public updateActionHint(hint: InteractHint | null, busy: boolean): void {
-    if (!this.isTouchDevice) return;
+    if (!this.isTouchActive()) return;
     if (busy) {
       this.actionIconEl.textContent = '⏳';
       this.actionLabelEl.textContent = '作業中';
