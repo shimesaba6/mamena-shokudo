@@ -214,6 +214,9 @@ async function bootstrap(): Promise<void> {
       selectedDifficulty = difficulty;
       latestGuestNetState = null;
       lastGuestSeq = 0;
+      guestKeysHeld.clear();
+      guestAnalogX = 0;
+      guestAnalogY = 0;
       ui.clearOrderTickets();
       ui.updateMenuBoard(menu, difficulty);
       renderer3D.resetForNewShift();
@@ -819,10 +822,15 @@ async function bootstrap(): Promise<void> {
   let hudAccum = 0;
 
   const frame = (ts: number) => {
+    // Always schedule next frame first so an unexpected error can never permanently freeze the loop
+    requestAnimationFrame(frame);
+
     const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
     lastTs = ts;
 
-    if (currentScreen === 'play') {
+    if (currentScreen !== 'play') return;
+
+    try {
       if (net.role === 'guest') {
         // Compute local guest movement vector (keyboard or virtual joystick) & send at ~25Hz
         let gx = 0;
@@ -856,10 +864,10 @@ async function bootstrap(): Promise<void> {
         const projected = renderer3D.render(dt, ts / 1000, snap, 1, false);
         overlay.render(projected, ts / 1000);
 
-        // Broadcast Host state to Guests at ~20Hz
+        // Broadcast Host state to Guests at ~15Hz (lightweight for mobile Host, smooth 60fps Lerp on Guests)
         if (net.role === 'host') {
           netBroadcastAccum += dt;
-          if (netBroadcastAccum >= 0.05) {
+          if (netBroadcastAccum >= 0.066) {
             netBroadcastAccum = 0;
             net.broadcastWorldState(engine.buildNetSnapshot());
           }
@@ -872,9 +880,9 @@ async function bootstrap(): Promise<void> {
           touchControls.updateActionHint(snap.activeHint, Boolean(snap.player.busyAction));
         }
       }
+    } catch (err) {
+      console.error('Game frame error:', err);
     }
-
-    requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
 }

@@ -1118,7 +1118,7 @@ export class GameEngine {
     const allowedSlots = st.traySlotIds ?? TRAY_SLOTS.map((s) => s.slotId);
 
     const findRelevantTray = (predicate: (t: KitchenTray) => boolean): KitchenTray | undefined => {
-      if (specificSlotId !== undefined) {
+      if (specificSlotId != null) {
         const exact = this.trays.find((t) => t.slotId === specificSlotId && predicate(t));
         if (exact) return exact;
       }
@@ -1134,7 +1134,7 @@ export class GameEngine {
 
     const pickFreeSlot = (): number | null => {
       const used = new Set(this.trays.map((t) => t.slotId));
-      if (specificSlotId !== undefined && !used.has(specificSlotId)) return specificSlotId;
+      if (specificSlotId != null && !used.has(specificSlotId)) return specificSlotId;
       for (const sid of allowedSlots) {
         if (!used.has(sid)) return sid;
       }
@@ -1171,7 +1171,7 @@ export class GameEngine {
     // Case 2: Holding Side (salad / kobachi)
     if (p.carry.kind === 'side') {
       const sideKind = p.carry.sideType;
-      if (specificSlotId !== undefined) {
+      if (specificSlotId != null) {
         const exact = this.trays.find((t) => t.slotId === specificSlotId);
         if (exact && exact.sideState === 'none' && exact.requiredSide !== sideKind) {
           this.metrics.prepMistakes++;
@@ -1986,7 +1986,10 @@ export class GameEngine {
             shortLabel,
             x: st.x + st.w / 2,
             y: st.y - 0.15,
-            target: { kind: 'station', stationId: st.id, slotId },
+            target:
+              slotId !== undefined
+                ? { kind: 'station', stationId: st.id, slotId }
+                : { kind: 'station', stationId: st.id },
             isHoldAction,
           },
         });

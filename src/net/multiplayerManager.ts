@@ -188,7 +188,8 @@ export class MultiplayerManager {
 
     peer.on('open', () => {
       if (this.peer !== peer) return;
-      const conn = peer.connect(targetId, { reliable: true });
+      // Use standard JSON serialization (avoids BinaryPack undefined->null conversion & mobile WebView stalls)
+      const conn = peer.connect(targetId, { reliable: true, serialization: 'json' });
       this.hostConn = conn;
 
       conn.on('open', () => {
@@ -271,6 +272,9 @@ export class MultiplayerManager {
         this.cb.onStartMenu(msg.menu, msg.difficulty, msg.playerCount);
         break;
       case 'start_game':
+        this.lastSentIx = 0;
+        this.lastSentIy = 0;
+        this.lastInputSentAt = 0;
         this.cb.onStartGame(msg.menu, msg.difficulty, msg.playerCount);
         break;
       case 'world_state':
@@ -422,6 +426,9 @@ export class MultiplayerManager {
     this.role = 'solo';
     this.mySlot = 1;
     this.lastKnownMembers = [];
+    this.lastSentIx = 0;
+    this.lastSentIy = 0;
+    this.lastInputSentAt = 0;
   }
 
   private clearJoinTimer(): void {
@@ -439,6 +446,13 @@ export class MultiplayerManager {
 
   private sendToConn(conn: DataConnection, msg: HostToGuestMsg | GuestToHostMsg): void {
     if (!conn.open) return;
+    // Drop stale world_state frames if WebRTC send buffer backs up on slower mobile links
+    if (msg.type === 'world_state') {
+      const dc = (conn as unknown as { dataChannel?: RTCDataChannel }).dataChannel;
+      if (dc && dc.bufferedAmount > 49152) {
+        return;
+      }
+    }
     try {
       conn.send(msg);
     } catch {

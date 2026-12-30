@@ -672,11 +672,12 @@ export class ThreeGameRenderer {
 
     const activeSlots = new Set<number>();
     for (const tray of snap.trays) {
+      const slot = TRAY_SLOTS[tray.slotId];
+      if (!slot) continue;
       activeSlots.add(tray.slotId);
       let vis = this.trayVisuals.get(tray.slotId);
       if (!vis) {
         vis = createTrayVisual();
-        const slot = TRAY_SLOTS[tray.slotId];
         vis.root.position.set(slot.x + 0.5, 0.92, slot.y + 0.5);
         this.trayVisuals.set(tray.slotId, vis);
         this.scene.add(vis.root);
@@ -743,14 +744,10 @@ export class ThreeGameRenderer {
         const targetStationId = hint.target.stationId;
         const st = STATIONS.find((s) => s.id === targetStationId);
         if (st) {
-          const sx =
-            hint.target.slotId !== undefined
-              ? TRAY_SLOTS[hint.target.slotId].x + 0.5
-              : st.x + st.w / 2;
-          const sz =
-            hint.target.slotId !== undefined
-              ? TRAY_SLOTS[hint.target.slotId].y + 0.5
-              : st.y + st.h / 2;
+          const targetSlot =
+            hint.target.slotId != null ? TRAY_SLOTS[hint.target.slotId] : undefined;
+          const sx = targetSlot ? targetSlot.x + 0.5 : st.x + st.w / 2;
+          const sz = targetSlot ? targetSlot.y + 0.5 : st.y + st.h / 2;
           this.highlightRing.position.set(sx, 0.035, sz);
           const meshes = this.diorama.stationHighlightMeshes.get(st.id) ?? [];
           this.applyEmissivePulse(meshes, timeNow);
@@ -1007,7 +1004,8 @@ export class ThreeGameRenderer {
     // 2. Dirty tables
     for (const rt of snap.tables) {
       if (rt.dirty && rt.occupantUid === null) {
-        const tbl = TABLES.find((t) => t.id === rt.tableId)!;
+        const tbl = TABLES.find((t) => t.id === rt.tableId);
+        if (!tbl) continue;
         addTarget(
           `dirty-${rt.tableId}`,
           tbl.x + tbl.w / 2,
@@ -1022,6 +1020,7 @@ export class ThreeGameRenderer {
     // 3. Kitchen trays
     for (const tray of snap.trays) {
       const slot = TRAY_SLOTS[tray.slotId];
+      if (!slot) continue;
       const badge = TABLES.find((t) => t.id === tray.tableId)?.badge ?? `${tray.tableId}`;
       const complete =
         (tray.sideState === 'salad_dressed' || tray.sideState === 'kobachi_done') &&
