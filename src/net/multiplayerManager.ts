@@ -621,8 +621,9 @@ export class MultiplayerManager {
 
   private sendToConn(conn: DataConnection, msg: HostToGuestMsg | GuestToHostMsg): void {
     if (!conn.open) return;
-    // Drop stale world_state frames if WebRTC send buffer backs up on slower mobile links
-    if (msg.type === 'world_state') {
+    // Drop stale play world_state frames if WebRTC send buffer backs up on slower mobile links
+    // (NEVER drop 'result' phase snapshots so Guests are guaranteed to receive end-of-shift results!)
+    if (msg.type === 'world_state' && msg.state.phase !== 'result') {
       const dc = (conn as unknown as { dataChannel?: RTCDataChannel }).dataChannel;
       if (dc && dc.bufferedAmount > 49152) {
         return;

@@ -3,6 +3,9 @@ import type {
   DifficultyConfig,
   EvaluationResult,
   GameMetrics,
+  PlayerContribution,
+  StaffAwardItem,
+  StaffAwardKey,
 } from '../types/game';
 
 function avg(arr: number[]): number {
@@ -42,7 +45,9 @@ export function createEmptyMetrics(): GameMetrics {
 
 export function evaluateShift(
   metrics: GameMetrics,
-  difficulty: DifficultyConfig
+  difficulty: DifficultyConfig,
+  playerCount = 1,
+  contributions: PlayerContribution[] = []
 ): EvaluationResult {
   // 1. お茶出しの素早さ
   const avgTea = avg(metrics.teaTimes);
@@ -235,9 +240,16 @@ export function evaluateShift(
     metrics,
   });
 
+  const staffAwards =
+    playerCount > 1 && contributions.length > 0
+      ? computeStaffAwards(contributions, metrics.wasThreePlayerRegisterMode)
+      : undefined;
+
   return {
     rank,
     totalScore,
+    difficultyKey: difficulty.key,
+    playerCount: Math.max(1, Math.min(4, playerCount)),
     titleName,
     titleReason,
     chefComment,
@@ -246,7 +258,97 @@ export function evaluateShift(
     tips,
     allCategories: categories,
     metrics,
+    ...(staffAwards ? { staffAwards } : {}),
   };
+}
+
+export function computeStaffAwards(
+  contributions: PlayerContribution[],
+  includeRegisterAward: boolean
+): StaffAwardItem[] {
+  const defs: Array<{
+    key: StaffAwardKey;
+    icon: string;
+    title: string;
+    unit: string;
+    getter: (c: PlayerContribution) => number;
+    enabled: boolean;
+  }> = [
+    {
+      key: 'tea',
+      icon: '🍵',
+      title: 'お茶出しの達人',
+      unit: '杯',
+      getter: (c) => c.teaServed,
+      enabled: true,
+    },
+    {
+      key: 'prep',
+      icon: '🥗',
+      title: '仕込み・段取り名人',
+      unit: '回',
+      getter: (c) => c.prepSteps,
+      enabled: true,
+    },
+    {
+      key: 'serve',
+      icon: '🍽️',
+      title: '配膳マスター',
+      unit: '食',
+      getter: (c) => c.mealsServed,
+      enabled: true,
+    },
+    {
+      key: 'cleanup',
+      icon: '🧼',
+      title: 'ピカピカお片付け王',
+      unit: '回',
+      getter: (c) => c.cleanupSteps,
+      enabled: true,
+    },
+    {
+      key: 'register',
+      icon: '💰',
+      title: '看板レジねこ',
+      unit: '組',
+      getter: (c) => c.registerCheckouts,
+      enabled: includeRegisterAward,
+    },
+    {
+      key: 'wake',
+      icon: '💤',
+      title: 'お昼寝起こし隊長',
+      unit: '回',
+      getter: (c) => c.wakes,
+      enabled: true,
+    },
+  ];
+
+  const awards: StaffAwardItem[] = [];
+  for (const def of defs) {
+    if (!def.enabled) continue;
+    let best = 0;
+    for (const c of contributions) {
+      const val = def.getter(c);
+      if (val > best) best = val;
+    }
+    // Hide 0-count categories so real player achievements shine!
+    if (best <= 0) continue;
+    const winners = contributions
+      .filter((c) => def.getter(c) === best)
+      .sort((a, b) => a.slot - b.slot)
+      .map((c) => ({ slot: c.slot, catId: c.catId }));
+
+    awards.push({
+      key: def.key,
+      icon: def.icon,
+      title: def.title,
+      unit: def.unit,
+      count: best,
+      winners,
+    });
+  }
+  return awards;
 }
 
 function pickPlayerTitle(ctx: {

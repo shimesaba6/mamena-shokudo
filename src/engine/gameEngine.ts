@@ -49,6 +49,7 @@ import type {
   InteractHint,
   KitchenTray,
   PendingTarget,
+  PlayerContribution,
   PlayerEntity,
   PlayerSlot,
   SideType,
@@ -103,6 +104,10 @@ export class GameEngine {
   public effects: FloatingEffect[] = [];
   public metrics: GameMetrics = createEmptyMetrics();
   public activeRegisterSession: ActiveRegisterSession | null = null;
+  public lastResult: EvaluationResult | null = null;
+
+  private contributions = new Map<PlayerSlot, PlayerContribution>();
+  private shiftPlayerCount = 1;
 
   private keysHeld = new Set<string>();
   private analogX = 0;
@@ -148,40 +153,40 @@ export class GameEngine {
     const baseDiff = DIFFICULTIES[difficultyKey];
     const pCount = Math.max(1, Math.min(4, activeSlots.length));
 
-    // Gently scale capacity & pacing for 2-4 co-op players (lively yet cozy!)
+    // Gently scale capacity & pacing for 2-4 co-op players (cozy, never overwhelming!)
     if (pCount === 1) {
       this.difficulty = { ...baseDiff };
     } else if (pCount === 2) {
       this.difficulty = {
         ...baseDiff,
-        maxConcurrentGuests: Math.min(6, baseDiff.maxConcurrentGuests + 1),
-        spawnIntervalMin: Math.max(9, Math.round(baseDiff.spawnIntervalMin * 0.8)),
-        spawnIntervalMax: Math.max(14, Math.round(baseDiff.spawnIntervalMax * 0.8)),
-        targetServedForS: Math.round(baseDiff.targetServedForS * 1.35),
-        targetServedForA: Math.round(baseDiff.targetServedForA * 1.35),
-        targetServedForB: Math.round(baseDiff.targetServedForB * 1.35),
+        maxConcurrentGuests: Math.min(5, baseDiff.maxConcurrentGuests + 1),
+        spawnIntervalMin: Math.max(13, Math.round(baseDiff.spawnIntervalMin * 0.86)),
+        spawnIntervalMax: Math.max(19, Math.round(baseDiff.spawnIntervalMax * 0.86)),
+        targetServedForS: Math.round(baseDiff.targetServedForS * 1.25),
+        targetServedForA: Math.round(baseDiff.targetServedForA * 1.25),
+        targetServedForB: Math.round(baseDiff.targetServedForB * 1.25),
       };
     } else if (pCount === 3) {
       this.difficulty = {
         ...baseDiff,
+        maxConcurrentGuests: Math.min(6, baseDiff.maxConcurrentGuests + 2),
+        spawnIntervalMin: Math.max(11, Math.round(baseDiff.spawnIntervalMin * 0.76)),
+        spawnIntervalMax: Math.max(16, Math.round(baseDiff.spawnIntervalMax * 0.76)),
+        targetServedForS: Math.round(baseDiff.targetServedForS * 1.45),
+        targetServedForA: Math.round(baseDiff.targetServedForA * 1.45),
+        targetServedForB: Math.round(baseDiff.targetServedForB * 1.45),
+      };
+    } else {
+      // 4 players: lively yet comfortable rotation with room for register + hall division of labor
+      this.difficulty = {
+        ...baseDiff,
+        initialSpawnDelay: Math.min(baseDiff.initialSpawnDelay, 2.5),
         maxConcurrentGuests: Math.min(7, baseDiff.maxConcurrentGuests + 2),
-        spawnIntervalMin: Math.max(7, Math.round(baseDiff.spawnIntervalMin * 0.68)),
-        spawnIntervalMax: Math.max(12, Math.round(baseDiff.spawnIntervalMax * 0.68)),
+        spawnIntervalMin: Math.max(9.5, Number((baseDiff.spawnIntervalMin * 0.66).toFixed(1))),
+        spawnIntervalMax: Math.max(14.5, Number((baseDiff.spawnIntervalMax * 0.66).toFixed(1))),
         targetServedForS: Math.round(baseDiff.targetServedForS * 1.65),
         targetServedForA: Math.round(baseDiff.targetServedForA * 1.65),
         targetServedForB: Math.round(baseDiff.targetServedForB * 1.65),
-      };
-    } else {
-      // 4 players: lively full-house rotation (6–7 concurrent tables) while staying cozy & fair
-      this.difficulty = {
-        ...baseDiff,
-        initialSpawnDelay: Math.min(baseDiff.initialSpawnDelay, 2.0),
-        maxConcurrentGuests: Math.min(7, Math.max(6, baseDiff.maxConcurrentGuests + 3)),
-        spawnIntervalMin: Math.max(5.5, Number((baseDiff.spawnIntervalMin * 0.56).toFixed(1))),
-        spawnIntervalMax: Math.max(9.5, Number((baseDiff.spawnIntervalMax * 0.56).toFixed(1))),
-        targetServedForS: Math.round(baseDiff.targetServedForS * 1.9),
-        targetServedForA: Math.round(baseDiff.targetServedForA * 1.9),
-        targetServedForB: Math.round(baseDiff.targetServedForB * 1.9),
       };
     }
 
@@ -189,6 +194,8 @@ export class GameEngine {
     this.elapsedSec = 0;
     this.paused = false;
     this.finished = false;
+    this.lastResult = null;
+    this.shiftPlayerCount = pCount;
     this.lastOrderAnnounced = false;
     this.keysHeld.clear();
 
@@ -203,11 +210,22 @@ export class GameEngine {
     this.pendingNetSounds = [];
     this.pendingNetToast = null;
 
+    this.contributions.clear();
     this.players = activeSlots.map((slot) => {
       const sp = PLAYER_SPAWNS[slot];
       const requestedCat = slotCatIds[slot];
       const catId =
         requestedCat && isPlayableCatId(requestedCat) ? requestedCat : DEFAULT_PLAYER_CAT_ID;
+      this.contributions.set(slot, {
+        slot,
+        catId,
+        teaServed: 0,
+        prepSteps: 0,
+        mealsServed: 0,
+        cleanupSteps: 0,
+        registerCheckouts: 0,
+        wakes: 0,
+      });
       return {
         slot,
         catId,
@@ -378,10 +396,31 @@ export class GameEngine {
     if (p) this.keysHeld.clear();
   }
 
+  private recordContribution(
+    slot: PlayerSlot,
+    field: 'teaServed' | 'prepSteps' | 'mealsServed' | 'cleanupSteps' | 'registerCheckouts' | 'wakes',
+    delta = 1
+  ): void {
+    const entry = this.contributions.get(slot);
+    if (entry) {
+      entry[field] += delta;
+    }
+  }
+
   public finishShiftNow(): EvaluationResult {
+    if (this.finished && this.lastResult) {
+      return this.lastResult;
+    }
     this.finished = true;
     this.paused = false;
-    const result = evaluateShift(this.metrics, this.difficulty);
+    this.activeRegisterSession = null;
+    const result = evaluateShift(
+      this.metrics,
+      this.difficulty,
+      this.shiftPlayerCount,
+      Array.from(this.contributions.values())
+    );
+    this.lastResult = result;
     this.emitSound('resultFanfare');
     this.finishCallback?.(result);
     return result;
@@ -431,6 +470,7 @@ export class GameEngine {
 
     return {
       seq: ++this.netSeq,
+      phase: this.finished ? 'result' : 'play',
       elapsedSec: Number(this.elapsedSec.toFixed(2)),
       remainingSec: Number(remainingSec.toFixed(2)),
       clockText: this.getClockText(),
@@ -442,6 +482,7 @@ export class GameEngine {
       totalSalesYen: this.metrics.totalSalesYen,
       playerRegisterMode: this.isPlayerRegisterActive(),
       registerSession: this.activeRegisterSession,
+      ...(this.finished && this.lastResult ? { resultData: this.lastResult } : {}),
       players: this.players
         .filter((p) => p.active)
         .map((p) => ({
@@ -924,6 +965,7 @@ export class GameEngine {
         tray.dressingProgress = 1;
         this.metrics.dressingsCompleted++;
         this.metrics.prepCorrectSteps++;
+        this.recordContribution(p.slot, 'prepSteps', 1);
         this.emitSound('serve');
         this.spawnEffect(action.x, action.y, '🥗 ドレッシング完了✨', '#60994e');
         this.checkTrayCompleted(tray);
@@ -935,6 +977,7 @@ export class GameEngine {
           tableId: p.carry.tableId,
           dirtySince: p.carry.dirtySince,
         };
+        this.recordContribution(p.slot, 'cleanupSteps', 1);
         this.emitSound('cupboardStore');
         this.spawnEffect(action.x, action.y, '🫧 ピカピカ！戸棚へ', '#3b95c2');
       }
@@ -1059,6 +1102,7 @@ export class GameEngine {
           const cleanDuration = Math.max(0.5, this.elapsedSec - p.carry.dirtySince);
           this.metrics.cleanupTimes.push(cleanDuration);
           this.metrics.cleanupCyclesCompleted++;
+          this.recordContribution(p.slot, 'cleanupSteps', 1);
           p.carry = { kind: 'empty' };
           this.emitSound('cupboardStore');
           this.spawnEffect(st.x + 0.5, st.y + 1, '✨ 食器を収納！', '#4f9468');
@@ -1117,6 +1161,7 @@ export class GameEngine {
     // If the front cat was sleeping or browsing the jam shelf, wake them cheerfully and open checkout immediately!
     if (nextCust.state === 'register_sleeping' || nextCust.state === 'register_browsing') {
       this.metrics.wakeCount++;
+      this.recordContribution(p.slot, 'wakes', 1);
       this.emitSound('catWake');
       this.spawnEffect(nextCust.x + 0.5, nextCust.y - 0.35, 'はっ！お会計おねがいします！', '#d4822a');
     } else {
@@ -1162,6 +1207,7 @@ export class GameEngine {
       this.metrics.checkoutsCompleted++;
       this.metrics.playerCheckoutsCompleted++;
       this.metrics.totalSalesYen += amount;
+      this.recordContribution(slot, 'registerCheckouts', 1);
       if (session.wrongAttempts === 0) {
         this.metrics.registerPerfectCount++;
       }
@@ -1282,6 +1328,7 @@ export class GameEngine {
       });
     }
     p.memos = [];
+    this.recordContribution(p.slot, 'prepSteps', count);
     this.emitSound('get');
     this.chef.bubbleText = count > 1 ? `${count}品あいよっ！任せてにゃ！` : 'あいよっ！すぐ焼くにゃ！';
     this.chef.bubbleTimer = 2.6;
@@ -1303,6 +1350,7 @@ export class GameEngine {
       cust.bubbleText = 'はっ！';
       cust.bubbleTimer = 1.0;
       this.metrics.wakeCount++;
+      this.recordContribution(p.slot, 'wakes', 1);
       this.emitSound('catWake');
       this.spawnEffect(cust.x + 0.5, cust.y - 0.3, 'はっ！🐱', '#d4822a');
       return;
@@ -1315,6 +1363,7 @@ export class GameEngine {
         tblRt.hasTeaCup = true;
         cust.teaServedAt = this.elapsedSec;
         this.metrics.teaTimes.push(Math.max(0.5, this.elapsedSec - cust.seatedAt));
+        this.recordContribution(p.slot, 'teaServed', 1);
         cust.state = 'deciding';
         cust.stateTimer = 0.85;
         cust.idleTimer = 0;
@@ -1366,6 +1415,7 @@ export class GameEngine {
           const serveDur = Math.max(1, this.elapsedSec - (cust.orderTakenAt || cust.seatedAt));
           this.metrics.serveTimes.push(serveDur);
           this.metrics.mealsServed++;
+          this.recordContribution(p.slot, 'mealsServed', 1);
           cust.state = 'eating';
           cust.stateTimer =
             this.difficulty.eatDurationMin +
@@ -1402,6 +1452,7 @@ export class GameEngine {
         tblRt.hasServedMeal = false;
         tblRt.servedMenuChoice = null;
         p.carry = { kind: 'dirty_dishes', tableId, dirtySince: tblRt.dirtySince };
+        this.recordContribution(p.slot, 'cleanupSteps', 1);
         this.emitSound('trayPlace');
         this.spawnEffect(tblDef.x + tblDef.w / 2, tblDef.y, '🍽️ 食器を下げたよ', '#5c7c99');
       } else {
@@ -1486,6 +1537,7 @@ export class GameEngine {
         matchingTray.sideState = sideKind === 'salad' ? 'salad_undressed' : 'kobachi_done';
         p.carry = { kind: 'empty' };
         this.metrics.prepCorrectSteps++;
+        this.recordContribution(p.slot, 'prepSteps', 1);
         this.emitSound(sideKind === 'kobachi' ? 'get' : 'trayPlace');
         const slot = TRAY_SLOTS[matchingTray.slotId];
         this.spawnEffect(
@@ -1508,6 +1560,7 @@ export class GameEngine {
           tray.sideState = sideKind === 'salad' ? 'salad_undressed' : 'kobachi_done';
           p.carry = { kind: 'empty' };
           this.metrics.prepCorrectSteps++;
+          this.recordContribution(p.slot, 'prepSteps', 1);
           this.emitSound('trayPlace');
           const slot = TRAY_SLOTS[tray.slotId];
           this.spawnEffect(slot.x + 0.5, slot.y, 'おぼん＆副菜セット！', '#5b944b');
@@ -1536,6 +1589,7 @@ export class GameEngine {
         p.carry = { kind: 'empty' };
         this.metrics.prepCorrectSteps++;
         this.metrics.soupsLadled++;
+        this.recordContribution(p.slot, 'prepSteps', 1);
         this.emitSound('get');
         const slot = TRAY_SLOTS[trayNeedingSoup.slotId];
         this.spawnEffect(slot.x + 0.5, slot.y, '🍲 スープ配置OK!', '#d48635');
@@ -1551,6 +1605,7 @@ export class GameEngine {
           p.carry = { kind: 'empty' };
           this.metrics.prepCorrectSteps++;
           this.metrics.soupsLadled++;
+          this.recordContribution(p.slot, 'prepSteps', 1);
           this.emitSound('soupLadle');
           const slot = TRAY_SLOTS[tray.slotId];
           this.spawnEffect(slot.x + 0.5, slot.y, 'おぼん＆スープセット！', '#d48635');
@@ -1607,6 +1662,7 @@ export class GameEngine {
       if (nextOrder) {
         const created = this.createTrayForOrder(nextOrder, pickFreeSlot());
         if (created) {
+          this.recordContribution(p.slot, 'prepSteps', 1);
           this.emitSound('trayPlace');
           const badge = TABLES.find((t) => t.id === created.tableId)?.badge ?? '';
           const slot = TRAY_SLOTS[created.slotId];
@@ -1784,9 +1840,11 @@ export class GameEngine {
         if (chef.actionTimer <= 0) {
           const cust = this.customers.find((c) => c.uid === chef.activeCustomerUid);
           if (cust) {
+            const salePrice = cust.isLocalResident ? LOCAL_PRICE_YEN : TOURIST_PRICE_YEN;
             this.metrics.checkoutsCompleted++;
+            this.metrics.totalSalesYen += salePrice;
             this.emitSound('registerBell');
-            this.spawnEffect(15.5, 20.5, 'チーン♪ 会計完了', '#d9982b');
+            this.spawnEffect(15.5, 20.5, `チーン♪ 会計完了 ¥${salePrice}`, '#d9982b');
             cust.state = 'leaving';
             cust.registerQueueSlot = -1;
             cust.bubbleText = 'また来るにゃ〜！';

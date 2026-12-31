@@ -1628,18 +1628,258 @@ body.virtual-landscape-body {
 
 .result-card {
   position: relative;
-  width: min(860px, 100%);
+  width: min(880px, 100%);
   max-height: 100%;
   background: var(--card-bg);
   border: 4px solid var(--wood-mid);
   border-radius: clamp(18px, 3vh, 28px);
-  padding: clamp(12px, 3vh, 30px) clamp(14px, 3.2vw, 34px);
+  padding: clamp(10px, 2.4vh, 24px) clamp(14px, 3vw, 30px);
   box-shadow: 0 18px 44px rgba(56, 35, 20, 0.24), inset 0 0 0 3px #f2e2c6;
-  display: grid;
-  grid-template-columns: minmax(175px, 37%) 1fr;
-  gap: clamp(12px, 2.8vw, 32px);
-  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1.6vh, 14px);
   overflow: hidden;
+}
+
+.result-page-summary {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(175px, 36%) 1fr;
+  gap: clamp(12px, 2.6vw, 28px);
+  align-items: center;
+  min-height: 0;
+}
+
+.result-page-summary.hidden,
+.result-page-awards.hidden,
+.result-page-nav.hidden {
+  display: none;
+}
+
+.result-page-nav {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.res-tabs {
+  display: inline-flex;
+  background: #efe2ca;
+  border: 2px solid #d4b687;
+  border-radius: 999px;
+  padding: 3px;
+  gap: 4px;
+}
+
+.res-tab {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: clamp(11.5px, 1.45vw, 13.5px);
+  font-weight: 800;
+  color: var(--ink-sub);
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  padding: clamp(4px, 0.9vh, 6px) clamp(12px, 2vw, 18px);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.res-tab.res-tab-active {
+  background: var(--accent-orange);
+  color: #fffdf7;
+  box-shadow: 0 2px 8px rgba(196, 98, 28, 0.28);
+}
+
+.res-nav-arrow {
+  width: clamp(28px, 4.5vh, 34px);
+  height: clamp(28px, 4.5vh, 34px);
+  border-radius: 50%;
+  border: 2px solid #c9a675;
+  background: #fffaf0;
+  color: var(--wood-dark);
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.res-nav-arrow:active {
+  transform: scale(0.92);
+}
+
+.kpi-sales {
+  position: relative;
+}
+
+.new-record-badge {
+  position: absolute;
+  top: -13px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: linear-gradient(135deg, #ff7c3b, #e84b2c);
+  color: #fffef7;
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 9.5px;
+  font-weight: 900;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1.5px solid #fff8e6;
+  box-shadow: 0 3px 8px rgba(204, 62, 24, 0.35);
+  white-space: nowrap;
+  z-index: 4;
+}
+
+.new-record-badge.hidden {
+  display: none;
+}
+
+/* ===== Page 2: Multiplayer Staff Awards (No-Scroll 1-Screen Grid) ===== */
+.result-page-awards {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1.8vh, 14px);
+  min-height: 0;
+}
+
+.awards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: clamp(7px, 1.4vh, 11px) clamp(8px, 1.6vw, 14px);
+}
+
+.awards-empty-card {
+  grid-column: 1 / -1;
+  background: #fbf2e0;
+  border: 2px dashed #d6b685;
+  border-radius: 16px;
+  padding: 28px 18px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink-sub);
+}
+
+.award-card {
+  background: #fffdf8;
+  border: 2px solid #dec398;
+  border-radius: 14px;
+  padding: clamp(7px, 1.3vh, 10px) clamp(9px, 1.5vw, 13px);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(4px, 0.9vh, 7px);
+  box-shadow: 0 3px 10px rgba(67, 43, 28, 0.08);
+  min-width: 0;
+}
+
+.award-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.award-card-title {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: clamp(11.5px, 1.45vw, 13.5px);
+  font-weight: 900;
+  color: var(--wood-dark);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.award-card-count {
+  flex-shrink: 0;
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: clamp(11.5px, 1.4vw, 13px);
+  font-weight: 900;
+  color: #8a4709;
+  background: #ffefc7;
+  border: 1.5px solid #e3aa42;
+  border-radius: 999px;
+  padding: 1px 9px;
+}
+
+.award-winners-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.award-winner-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.award-winner-chip canvas {
+  width: clamp(34px, 7vh, 46px);
+  height: clamp(34px, 7vh, 46px);
+  background: #f8eed9;
+  border: 1.5px solid #e0c597;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.award-winner-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.award-slot-pill {
+  font-size: clamp(9.5px, 1.15vw, 10.5px);
+  font-weight: 900;
+  color: #fff;
+  padding: 1px 7px;
+  border-radius: 999px;
+  line-height: 1.25;
+}
+
+.award-slot-pill.slot-p3 {
+  color: #3b2406;
+}
+
+.award-winner-meta strong {
+  font-size: clamp(11px, 1.35vw, 13px);
+  font-weight: 800;
+  color: var(--wood-dark);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.award-more-pill {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink-sub);
+  flex-shrink: 0;
+}
+
+.awards-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.awards-actions {
+  max-width: 560px;
+  width: 100%;
+  margin: 0 auto;
 }
 
 .result-effects {
@@ -1968,13 +2208,28 @@ body.virtual-landscape-body {
   bottom: 14px;
 }
 #app.virtual-landscape .result-card {
-  grid-template-columns: minmax(150px, 34%) 1fr;
-  padding: 10px 14px;
-  gap: 12px;
+  padding: 8px 12px;
+  gap: 6px;
+}
+#app.virtual-landscape .result-page-summary {
+  grid-template-columns: minmax(145px, 33%) 1fr;
+  gap: 10px;
+}
+#app.virtual-landscape .awards-grid {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+#app.virtual-landscape .award-card {
+  padding: 5px 7px;
+  gap: 4px;
+}
+#app.virtual-landscape .award-winner-chip canvas {
+  width: 32px;
+  height: 32px;
 }
 #app.virtual-landscape #result-chef-canvas {
-  width: 118px;
-  height: 96px;
+  width: 104px;
+  height: 84px;
 }
 #app.virtual-landscape .rank-seal {
   width: 52px;
@@ -2209,24 +2464,69 @@ body.virtual-landscape-body {
 
   /* Compact result screen on very tight landscape phones (e.g. 667×375, 844×390) */
   .result-card {
-    grid-template-columns: minmax(150px, 34%) 1fr;
-    padding: 10px 14px;
-    gap: 12px;
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  .result-page-summary {
+    grid-template-columns: minmax(145px, 33%) 1fr;
+    gap: 10px;
   }
   .result-left {
-    padding: 7px 9px;
-    gap: 5px;
+    padding: 6px 8px;
+    gap: 4px;
   }
   .chef-speech-bubble {
-    font-size: 10.5px;
-    padding: 5px 7px;
+    font-size: 10px;
+    padding: 4px 6px;
   }
   #result-chef-canvas {
-    width: 118px;
-    height: 96px;
+    width: 104px;
+    height: 84px;
   }
   .result-right {
-    gap: 7px;
+    gap: 6px;
+  }
+  .awards-grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .award-card {
+    padding: 5px 7px;
+    gap: 4px;
+    border-radius: 11px;
+  }
+  .award-card-title {
+    font-size: 10.5px;
+  }
+  .award-card-count {
+    font-size: 10px;
+    padding: 1px 6px;
+  }
+  .award-winner-chip canvas {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+  }
+  .award-slot-pill {
+    font-size: 9px;
+    padding: 0 5px;
+  }
+  .award-winner-meta strong {
+    font-size: 10px;
+  }
+  .res-tab {
+    font-size: 11px;
+    padding: 3px 11px;
+  }
+  .res-nav-arrow {
+    width: 26px;
+    height: 26px;
+    font-size: 11px;
+  }
+  .new-record-badge {
+    font-size: 8.5px;
+    top: -11px;
+    padding: 1px 5px;
   }
   .rank-seal {
     width: 52px;
@@ -2941,4 +3241,247 @@ body.virtual-landscape-body {
 }
 #app.virtual-landscape .cat-pick-name {
   font-size: 10px;
+}
+
+/* ===== High Sales Ranking Modal (1-Screen Fit on Desktop + Smartphone Landscape) ===== */
+.title-rank-btn {
+  background: linear-gradient(180deg, #fff6d9 0%, #ffe6a8 100%) !important;
+  border-color: #d99b38 !important;
+  color: #6b3c0b !important;
+}
+
+.ranking-dialog {
+  width: min(600px, 100%);
+  max-height: 100%;
+  background: var(--card-bg);
+  border: 3.5px solid var(--wood-mid);
+  border-radius: 22px;
+  padding: 14px 16px 13px;
+  box-shadow: 0 20px 48px rgba(34, 18, 8, 0.42), inset 0 0 0 2px #f2dfc0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  overflow: hidden;
+}
+
+.ranking-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+
+.rank-diff-tab {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 13.5px;
+  font-weight: 900;
+  color: var(--wood-dark);
+  background: #f5ead4;
+  border: 2px solid #d9be95;
+  border-radius: 12px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+
+.rank-diff-tab.rank-diff-active {
+  background: linear-gradient(180deg, #ffeec4, #ffd887);
+  border-color: var(--accent-orange);
+  box-shadow: 0 2px 8px rgba(209, 114, 38, 0.22);
+}
+
+.ranking-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ranking-empty {
+  background: #faf1df;
+  border: 2px dashed #d6b889;
+  border-radius: 14px;
+  padding: 26px 14px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink-sub);
+}
+
+.ranking-row {
+  display: grid;
+  grid-template-columns: 30px 76px 28px 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  background: #fffdf8;
+  border: 2px solid #e1c89e;
+  border-radius: 12px;
+  padding: 7px 10px;
+}
+
+.ranking-row.rank-row-1 {
+  background: linear-gradient(90deg, #fff8de 0%, #fffdf8 100%);
+  border-color: #e0a538;
+}
+
+.rank-pos {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 14px;
+  font-weight: 900;
+  text-align: center;
+  color: var(--ink-sub);
+}
+
+.rank-pos.is-medal {
+  font-size: 18px;
+}
+
+.rank-sales {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 15.5px;
+  font-weight: 900;
+  color: #7a4107;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.rank-grade-pill {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 12px;
+  font-weight: 900;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid;
+}
+
+.rank-grade-pill.grade-s {
+  background: #ffea8a;
+  color: #7a4204;
+  border-color: #c98312;
+}
+
+.rank-grade-pill.grade-a {
+  background: #ffd8b5;
+  color: #6b2b0a;
+  border-color: #b5541c;
+}
+
+.rank-grade-pill.grade-b {
+  background: #d8f2d0;
+  color: #26521b;
+  border-color: #4c873c;
+}
+
+.rank-grade-pill.grade-c {
+  background: #ddebf5;
+  color: #224a63;
+  border-color: #4c7f9e;
+}
+
+.rank-title-text {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--wood-dark);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.rank-players-pill {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--wood-dark);
+  background: #f2e5cb;
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.rank-date-text {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-sub);
+  white-space: nowrap;
+}
+
+.ranking-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ranking-reset-btn {
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-sub);
+  background: transparent;
+  border: 1.5px solid #d5bc96;
+  border-radius: 999px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+
+.ranking-reset-btn.is-armed {
+  background: #ffece6;
+  border-color: #d95c3b;
+  color: #a82e14;
+  font-weight: 900;
+}
+
+@media (max-height: 500px) {
+  .ranking-dialog {
+    width: min(680px, 100%);
+    padding: 9px 12px 9px;
+    gap: 6px;
+    border-radius: 16px;
+  }
+  .rank-diff-tab {
+    font-size: 11.5px;
+    padding: 4px 6px;
+  }
+  .ranking-list {
+    gap: 4px;
+  }
+  .ranking-row {
+    grid-template-columns: 24px 66px 24px 1fr auto auto;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: 10px;
+  }
+  .rank-pos.is-medal {
+    font-size: 15px;
+  }
+  .rank-sales {
+    font-size: 13px;
+  }
+  .rank-grade-pill {
+    width: 21px;
+    height: 21px;
+    font-size: 10.5px;
+  }
+  .rank-title-text {
+    font-size: 11px;
+  }
+  .rank-players-pill,
+  .rank-date-text {
+    font-size: 9.5px;
+  }
+  .ranking-reset-btn {
+    font-size: 10px;
+    padding: 2px 8px;
+  }
+}
+
+#app.virtual-landscape .ranking-dialog {
+  width: min(680px, 100%);
+  padding: 9px 12px 9px;
+  gap: 6px;
+}
+#app.virtual-landscape .ranking-list {
+  gap: 4px;
+}
+#app.virtual-landscape .ranking-row {
+  padding: 4px 8px;
 }

@@ -8,9 +8,10 @@ import {
 } from './data/cats';
 import { DIFFICULTIES } from './data/difficulty';
 import { generateDailyMenu } from './data/menus';
+import { recordShiftSales } from './data/ranking';
 import { createEmptyMetrics } from './engine/evaluator';
 import { GameEngine, type GameSnapshot } from './engine/gameEngine';
-import { MultiplayerManager } from './net/multiplayerManager';
+import { MultiplayerManager, type NetRole } from './net/multiplayerManager';
 import { pickRandomPasscode } from './net/passcode';
 import type { NetWorldSnapshot } from './net/protocol';
 import { OverlayRenderer } from './render/overlayRenderer';
@@ -20,6 +21,7 @@ import type {
   CustomerEntity,
   DailyMenu,
   DifficultyKey,
+  EvaluationResult,
   PlayerEntity,
   PlayerSlot,
   ScreenId,
@@ -51,6 +53,8 @@ async function bootstrap(): Promise<void> {
   let latestGuestNetState: NetWorldSnapshot | null = null;
   let lastGuestSeq = 0;
   let netBroadcastAccum = 0;
+  let resultSyncAccum = 0;
+  let resultShownForShift = false;
   const guestKeysHeld = new Set<string>();
   let guestAnalogX = 0;
   let guestAnalogY = 0;
@@ -194,6 +198,26 @@ async function bootstrap(): Promise<void> {
   document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
   updateFullscreenUi();
 
+  /** Idempotent transition to Result screen (Host, Guest, or Solo) + local high-sales ranking save! */
+  const enterResultScreen = (result: EvaluationResult, role: NetRole, isCoop: boolean) => {
+    if (resultShownForShift && currentScreen === 'result') return;
+    resultShownForShift = true;
+    resultSyncAccum = 0;
+    sound.stopBgm();
+    if (role === 'guest') {
+      sound.play('resultFanfare');
+    }
+    touchControls.resetJoystick();
+    ui.setPauseVisible(false);
+    ui.closeCatPicker();
+    ui.updateRegisterPanel(null, net.mySlot);
+
+    const diffKey: DifficultyKey = result.difficultyKey || selectedDifficulty;
+    const rankOutcome = recordShiftSales(diffKey, result);
+    currentScreen = 'result';
+    ui.showResult(result, role, isCoop, rankOutcome);
+  };
+
   // ---- PeerJS Multiplayer Manager ----
   const net = new MultiplayerManager({
     onStatus: (text, isError) => {
@@ -209,6 +233,7 @@ async function bootstrap(): Promise<void> {
       }
     },
     onStartMenu: (menu, difficulty, playerCount) => {
+      resultShownForShift = false;
       currentMenu = menu;
       selectedDifficulty = difficulty;
       ui.updateMenuBoard(menu, difficulty);
@@ -221,6 +246,8 @@ async function bootstrap(): Promise<void> {
       sound.play('get');
       sound.startBgm();
       ui.closeCatPicker();
+      ui.closeRankingModal();
+      resultShownForShift = false;
       currentMenu = menu;
       selectedDifficulty = difficulty;
       latestGuestNetState = null;
@@ -239,6 +266,11 @@ async function bootstrap(): Promise<void> {
       ui.showToast(`☀️ 営業スタート！あなたは ${net.mySlot}P だにゃ♪`);
     },
     onWorldState: (state) => {
+      // Fail-safe result transition from periodic snapshot (guards against dropped one-shot game_result!)
+      if (currentScreen === 'play' && (state.phase === 'result' || state.finished) && state.resultData) {
+        enterResultScreen(state.resultData, 'guest', true);
+        return;
+      }
       if (state.seq <= lastGuestSeq) return;
       lastGuestSeq = state.seq;
       latestGuestNetState = state;
@@ -250,13 +282,12 @@ async function bootstrap(): Promise<void> {
       }
     },
     onGameResult: (result) => {
-      sound.stopBgm();
-      touchControls.resetJoystick();
-      ui.updateRegisterPanel(null, net.mySlot);
-      currentScreen = 'result';
-      ui.showResult(result, 'guest', true);
+      if (currentScreen === 'play') {
+        enterResultScreen(result, 'guest', true);
+      }
     },
     onReturnLobby: () => {
+      resultShownForShift = false;
       sound.stopBgm();
       touchControls.resetJoystick();
       ui.updateRegisterPanel(null, net.mySlot);
@@ -385,17 +416,21 @@ async function bootstrap(): Promise<void> {
     ui.openCatPicker(selectedCatId);
   });
 
+  document.getElementById('btn-open-ranking-title')?.addEventListener('click', () => {
+    sound.unlock();
+    sound.play('orderPop');
+    ui.openRankingModal(selectedDifficulty);
+  });
+
   engine.setCallbacks(
     (msg) => ui.showToast(msg),
     (result) => {
-      sound.stopBgm();
-      touchControls.resetJoystick();
-      ui.updateRegisterPanel(null, 1);
       if (net.role === 'host') {
+        // Send BOTH dedicated GAME_RESULT and a 'result'-phase world_state snapshot immediately!
         net.broadcastGameResult(result);
+        net.broadcastWorldState(engine.buildNetSnapshot());
       }
-      currentScreen = 'result';
-      ui.showResult(result, net.role, net.isMultiplayer());
+      enterResultScreen(result, net.role, net.isMultiplayer());
     }
   );
 
@@ -560,7 +595,9 @@ async function bootstrap(): Promise<void> {
     }
 
     userPaused = false;
+    resultShownForShift = false;
     ui.closeCatPicker();
+    ui.closeRankingModal();
     ui.clearOrderTickets();
     ui.updateRegisterPanel(null, 1);
     ui.updateMenuBoard(currentMenu, selectedDifficulty);
@@ -591,11 +628,12 @@ async function bootstrap(): Promise<void> {
 
   document.getElementById('btn-start-game')?.addEventListener('click', startGameplay);
 
-  // Result buttons
-  document.getElementById('btn-retry')?.addEventListener('click', () => {
+  // Result buttons (shared across Page 1 Summary & Page 2 Staff Awards!)
+  const handleResultRetry = () => {
     if (net.role === 'guest') return;
     sound.unlock();
     sound.play('orderPop');
+    resultShownForShift = false;
     currentMenu = generateDailyMenu();
     ui.updateMenuBoard(currentMenu, selectedDifficulty);
     ui.setMenuRoleMode(net.role, net.getActiveSlots().length);
@@ -604,19 +642,21 @@ async function bootstrap(): Promise<void> {
     }
     currentScreen = 'menu';
     ui.showScreen('menu');
-  });
+  };
 
-  document.getElementById('btn-result-lobby')?.addEventListener('click', () => {
+  const handleResultLobby = () => {
     if (net.role !== 'host') return;
     sound.play('orderPop');
+    resultShownForShift = false;
     net.broadcastReturnLobby();
     currentScreen = 'lobby';
     ui.showScreen('lobby');
-  });
+  };
 
   const backToTitle = () => {
     sound.stopBgm();
     userPaused = false;
+    resultShownForShift = false;
     touchControls.resetJoystick();
     ui.updateRegisterPanel(null, net.mySlot);
     net.leaveRoom();
@@ -626,7 +666,12 @@ async function bootstrap(): Promise<void> {
     ui.showScreen('title');
   };
 
+  document.getElementById('btn-retry')?.addEventListener('click', handleResultRetry);
+  document.getElementById('btn-retry-2')?.addEventListener('click', handleResultRetry);
+  document.getElementById('btn-result-lobby')?.addEventListener('click', handleResultLobby);
+  document.getElementById('btn-result-lobby-2')?.addEventListener('click', handleResultLobby);
   document.getElementById('btn-back-title')?.addEventListener('click', backToTitle);
+  document.getElementById('btn-back-title-2')?.addEventListener('click', backToTitle);
   document.getElementById('btn-quit-title')?.addEventListener('click', backToTitle);
 
   // Top-right play HUD buttons
@@ -723,6 +768,11 @@ async function bootstrap(): Promise<void> {
 
   // Keyboard controls (Solo, Host, AND Guest!)
   window.addEventListener('keydown', (e) => {
+    if (ui.isRankingModalOpen() && e.code === 'Escape') {
+      e.preventDefault();
+      ui.closeRankingModal();
+      return;
+    }
     if (ui.isCatPickerOpen() && e.code === 'Escape') {
       e.preventDefault();
       ui.closeCatPicker();
@@ -965,6 +1015,16 @@ async function bootstrap(): Promise<void> {
 
     const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
     lastTs = ts;
+
+    // While Host is on Result screen, periodically re-sync 'result' snapshot so Guests never miss time-up!
+    if (currentScreen === 'result' && net.role === 'host' && engine.finished && engine.lastResult) {
+      resultSyncAccum += dt;
+      if (resultSyncAccum >= 0.6) {
+        resultSyncAccum = 0;
+        net.broadcastWorldState(engine.buildNetSnapshot());
+      }
+      return;
+    }
 
     if (currentScreen !== 'play') return;
 

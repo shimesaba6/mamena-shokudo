@@ -2,18 +2,25 @@ import { getAllLoadedSprites, getCatSprite } from '../assets/spriteLoader';
 import { getCatById, PLAYABLE_CATS } from '../data/cats';
 import { DIFFICULTIES, SHIFT_DURATION_SECONDS } from '../data/difficulty';
 import { TABLES } from '../data/mapLayout';
+import {
+  clearRankings,
+  loadAllRankings,
+  type RecordRankingOutcome,
+} from '../data/ranking';
 import type { GameSnapshot } from '../engine/gameEngine';
 import type { NetRole } from '../net/multiplayerManager';
 import { getIngredientById, PASSCODE_INGREDIENTS } from '../net/passcode';
 import type { LobbyMember } from '../net/protocol';
-import type {
-  ActiveRegisterSession,
-  DailyMenu,
-  DifficultyKey,
-  EvaluationResult,
-  PlayerCarryItem,
-  PlayerSlot,
-  ScreenId,
+import {
+  PLAYER_SLOT_COLORS,
+  type ActiveRegisterSession,
+  type DailyMenu,
+  type DifficultyKey,
+  type EvaluationResult,
+  type PlayerCarryItem,
+  type PlayerSlot,
+  type ScreenId,
+  type StaffAwardItem,
 } from '../types/game';
 
 interface TicketDom {
@@ -52,6 +59,11 @@ export class UIController {
   private ticketDomMap = new Map<number, TicketDom>();
   private lastRegRenderKey = '';
   private onLobbySelfCardClick?: () => void;
+  private resultPage: 'summary' | 'awards' = 'summary';
+  private resultIsCoop = false;
+  private activeRankingDiff: DifficultyKey = 'normal';
+  private rankingResetArmed = false;
+  private rankingResetTimer: number | null = null;
 
   constructor() {
     this.screens = {
@@ -61,6 +73,158 @@ export class UIController {
       play: document.getElementById('screen-play')!,
       result: document.getElementById('screen-result')!,
     };
+    this.bindResultPageControls();
+    this.bindRankingModalControls();
+  }
+
+  private bindResultPageControls(): void {
+    document.getElementById('tab-res-summary')?.addEventListener('click', () => {
+      this.setResultPage('summary');
+    });
+    document.getElementById('tab-res-awards')?.addEventListener('click', () => {
+      if (this.resultIsCoop) this.setResultPage('awards');
+    });
+    const flipPage = () => {
+      if (!this.resultIsCoop) return;
+      this.setResultPage(this.resultPage === 'summary' ? 'awards' : 'summary');
+    };
+    document.getElementById('btn-res-prev')?.addEventListener('click', flipPage);
+    document.getElementById('btn-res-next')?.addEventListener('click', flipPage);
+  }
+
+  public setResultPage(page: 'summary' | 'awards'): void {
+    const target: 'summary' | 'awards' = this.resultIsCoop ? page : 'summary';
+    this.resultPage = target;
+    document
+      .getElementById('result-page-summary')
+      ?.classList.toggle('hidden', target !== 'summary');
+    document
+      .getElementById('result-page-awards')
+      ?.classList.toggle('hidden', target !== 'awards');
+    document
+      .getElementById('tab-res-summary')
+      ?.classList.toggle('res-tab-active', target === 'summary');
+    document
+      .getElementById('tab-res-awards')
+      ?.classList.toggle('res-tab-active', target === 'awards');
+  }
+
+  private bindRankingModalControls(): void {
+    const modal = document.getElementById('ranking-modal');
+    document.getElementById('btn-close-ranking')?.addEventListener('click', () => {
+      this.closeRankingModal();
+    });
+    modal?.addEventListener('click', (e) => {
+      if (e.target === modal) this.closeRankingModal();
+    });
+
+    const diffTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.rank-diff-tab'));
+    diffTabs.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const diff = (btn.dataset.rankDiff as DifficultyKey) || 'normal';
+        this.disarmRankingReset();
+        this.renderRankingModal(diff);
+      });
+    });
+
+    const resetBtn = document.getElementById('btn-ranking-reset');
+    resetBtn?.addEventListener('click', () => {
+      if (!this.rankingResetArmed) {
+        this.rankingResetArmed = true;
+        resetBtn.textContent = '⚠️ もう一度押すとこの難易度をリセット';
+        resetBtn.classList.add('is-armed');
+        if (this.rankingResetTimer !== null) window.clearTimeout(this.rankingResetTimer);
+        this.rankingResetTimer = window.setTimeout(() => this.disarmRankingReset(), 4000);
+        return;
+      }
+      clearRankings(this.activeRankingDiff);
+      this.disarmRankingReset();
+      this.renderRankingModal(this.activeRankingDiff);
+    });
+  }
+
+  private disarmRankingReset(): void {
+    this.rankingResetArmed = false;
+    if (this.rankingResetTimer !== null) {
+      window.clearTimeout(this.rankingResetTimer);
+      this.rankingResetTimer = null;
+    }
+    const resetBtn = document.getElementById('btn-ranking-reset');
+    if (resetBtn) {
+      resetBtn.textContent = '🗑️ この難易度の記録をリセット';
+      resetBtn.classList.remove('is-armed');
+    }
+  }
+
+  public openRankingModal(initialDiff: DifficultyKey = 'normal'): void {
+    this.disarmRankingReset();
+    this.renderRankingModal(initialDiff);
+    document.getElementById('ranking-modal')?.classList.remove('hidden');
+  }
+
+  public closeRankingModal(): void {
+    this.disarmRankingReset();
+    document.getElementById('ranking-modal')?.classList.add('hidden');
+  }
+
+  public isRankingModalOpen(): boolean {
+    const modal = document.getElementById('ranking-modal');
+    return Boolean(modal && !modal.classList.contains('hidden'));
+  }
+
+  public renderRankingModal(diff: DifficultyKey): void {
+    this.activeRankingDiff = diff;
+    const diffTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.rank-diff-tab'));
+    diffTabs.forEach((btn) => {
+      btn.classList.toggle('rank-diff-active', btn.dataset.rankDiff === diff);
+    });
+
+    const listEl = document.getElementById('ranking-list');
+    if (!listEl) return;
+    const all = loadAllRankings();
+    const entries = all[diff] ?? [];
+    listEl.innerHTML = '';
+
+    if (entries.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'ranking-empty';
+      empty.textContent = 'まだ記録がありません。営業して最高売上ランキングを残そうにゃ🐾';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    const medals = ['🥇', '🥈', '🥉', '4', '5'];
+    entries.forEach((entry, i) => {
+      const row = document.createElement('div');
+      row.className = `ranking-row ${i === 0 ? 'rank-row-1' : ''}`;
+
+      const pos = document.createElement('span');
+      pos.className = `rank-pos ${i < 3 ? 'is-medal' : ''}`;
+      pos.textContent = medals[i] ?? String(i + 1);
+
+      const sales = document.createElement('strong');
+      sales.className = 'rank-sales';
+      sales.textContent = `¥${entry.salesYen.toLocaleString()}`;
+
+      const grade = document.createElement('span');
+      grade.className = `rank-grade-pill grade-${entry.rank.toLowerCase()}`;
+      grade.textContent = entry.rank;
+
+      const title = document.createElement('span');
+      title.className = 'rank-title-text';
+      title.textContent = entry.titleName;
+
+      const players = document.createElement('span');
+      players.className = 'rank-players-pill';
+      players.textContent = `${entry.playerCount}人`;
+
+      const date = document.createElement('span');
+      date.className = 'rank-date-text';
+      date.textContent = entry.dateText;
+
+      row.append(pos, sales, grade, title, players, date);
+      listEl.appendChild(row);
+    });
   }
 
   public setOnLobbySelfCardClick(cb: () => void): void {
@@ -823,18 +987,34 @@ export class UIController {
     }
   }
 
-  public showResult(result: EvaluationResult, role: NetRole = 'solo', isCoop = false): void {
+  public showResult(
+    result: EvaluationResult,
+    role: NetRole = 'solo',
+    isCoop = false,
+    rankOutcome?: RecordRankingOutcome
+  ): void {
     this.showScreen('result');
+    this.resultIsCoop = isCoop || (result.playerCount ?? 1) > 1;
+
+    const pageNav = document.getElementById('result-page-nav');
+    if (pageNav) pageNav.classList.toggle('hidden', !this.resultIsCoop);
+    this.setResultPage('summary');
 
     const kicker = document.getElementById('result-title-kicker');
-    if (kicker) kicker.textContent = isCoop ? 'チームの称号' : '本日の称号';
+    if (kicker) kicker.textContent = this.resultIsCoop ? 'チームの称号' : '本日の称号';
 
-    const retryBtn = document.getElementById('btn-retry');
-    const lobbyBtn = document.getElementById('btn-result-lobby');
-    const guestWait = document.getElementById('result-guest-wait');
-    if (retryBtn) retryBtn.classList.toggle('hidden', role === 'guest');
-    if (lobbyBtn) lobbyBtn.classList.toggle('hidden', role !== 'host');
-    if (guestWait) guestWait.classList.toggle('hidden', role !== 'guest');
+    // Sync action buttons on BOTH Page 1 (Summary) and Page 2 (Staff Awards)
+    const backLabel = role === 'guest' ? 'タイトルへ戻る（退出）' : 'タイトルへ戻る';
+    for (const suffix of ['', '-2']) {
+      const retryBtn = document.getElementById(`btn-retry${suffix}`);
+      const lobbyBtn = document.getElementById(`btn-result-lobby${suffix}`);
+      const backBtn = document.getElementById(`btn-back-title${suffix}`);
+      const guestWait = document.getElementById(`result-guest-wait${suffix}`);
+      if (retryBtn) retryBtn.classList.toggle('hidden', role === 'guest');
+      if (lobbyBtn) lobbyBtn.classList.toggle('hidden', role !== 'host');
+      if (backBtn) backBtn.textContent = backLabel;
+      if (guestWait) guestWait.classList.toggle('hidden', role !== 'guest');
+    }
 
     const chefCanvas = document.getElementById('result-chef-canvas') as HTMLCanvasElement | null;
     const chefSprite = getCatSprite('chef');
@@ -883,13 +1063,31 @@ export class UIController {
     setText('res-served', `${result.metrics.mealsServed}食`);
     setText('res-checkout', `${result.metrics.checkoutsCompleted}組`);
     setText('res-score', `${result.totalScore}点`);
+
+    // Always display today's sales in both Solo & Multiplayer!
     const salesChip = document.getElementById('res-sales-chip');
     if (salesChip) {
-      const hasSales = result.metrics.totalSalesYen > 0;
-      salesChip.classList.toggle('hidden', !hasSales);
-      if (hasSales) {
-        setText('res-sales', `¥${result.metrics.totalSalesYen.toLocaleString()}`);
+      salesChip.classList.remove('hidden');
+      setText('res-sales', `¥${(result.metrics.totalSalesYen || 0).toLocaleString()}`);
+    }
+
+    // Show celebratory NEW RECORD / TOP 5 badge when ranked!
+    const newRecBadge = document.getElementById('res-new-record-badge');
+    if (newRecBadge) {
+      if (rankOutcome?.isNewTop1) {
+        newRecBadge.textContent = '🎉 NEW RECORD!';
+        newRecBadge.classList.remove('hidden');
+      } else if (rankOutcome?.placedRank != null) {
+        newRecBadge.textContent = `🎉 TOP${rankOutcome.placedRank}入賞!`;
+        newRecBadge.classList.remove('hidden');
+      } else {
+        newRecBadge.classList.add('hidden');
       }
+    }
+
+    // Render Page 2: Multiplayer Staff Awards
+    if (this.resultIsCoop) {
+      this.renderStaffAwards(result.staffAwards ?? []);
     }
 
     const eff = document.getElementById('result-effects');
@@ -912,6 +1110,79 @@ export class UIController {
         span.style.fontSize = `${16 + (i % 3) * 5}px`;
         eff.appendChild(span);
       }
+    }
+  }
+
+  private renderStaffAwards(awards: StaffAwardItem[]): void {
+    const grid = document.getElementById('result-awards-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    if (awards.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'awards-empty-card';
+      empty.textContent = '🐾 これからみんなで大活躍の予感！次の営業で各部門の表彰をめざそう♪';
+      grid.appendChild(empty);
+      return;
+    }
+
+    const slotColorNames: Record<PlayerSlot, string> = {
+      1: '1P 赤',
+      2: '2P 青',
+      3: '3P 黄',
+      4: '4P 緑',
+    };
+
+    for (const award of awards) {
+      const card = document.createElement('div');
+      card.className = 'award-card';
+      card.dataset.awardKey = award.key;
+
+      const head = document.createElement('div');
+      head.className = 'award-card-head';
+      const titleEl = document.createElement('span');
+      titleEl.className = 'award-card-title';
+      titleEl.textContent = `${award.icon} ${award.title}`;
+      const countEl = document.createElement('span');
+      countEl.className = 'award-card-count';
+      countEl.textContent = `${award.count}${award.unit}`;
+      head.append(titleEl, countEl);
+
+      const winnersRow = document.createElement('div');
+      winnersRow.className = `award-winners-row ${award.winners.length > 1 ? 'is-tie' : ''}`;
+
+      for (const w of award.winners.slice(0, 2)) {
+        const wBox = document.createElement('div');
+        wBox.className = 'award-winner-chip';
+
+        const c = document.createElement('canvas');
+        c.width = 48;
+        c.height = 48;
+        this.drawCatPortrait(c, w.catId, 3);
+
+        const meta = document.createElement('div');
+        meta.className = 'award-winner-meta';
+        const pill = document.createElement('span');
+        pill.className = `award-slot-pill slot-p${w.slot}`;
+        pill.style.background = PLAYER_SLOT_COLORS[w.slot].badgeBg;
+        pill.textContent = slotColorNames[w.slot];
+        const catName = document.createElement('strong');
+        catName.textContent = getCatById(w.catId).name;
+        meta.append(pill, catName);
+
+        wBox.append(c, meta);
+        winnersRow.appendChild(wBox);
+      }
+
+      if (award.winners.length > 2) {
+        const more = document.createElement('span');
+        more.className = 'award-more-pill';
+        more.textContent = `+${award.winners.length - 2}名`;
+        winnersRow.appendChild(more);
+      }
+
+      card.append(head, winnersRow);
+      grid.appendChild(card);
     }
   }
 }

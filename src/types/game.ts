@@ -342,9 +342,38 @@ export interface CategoryScore {
   hasSamples: boolean;
 }
 
+export interface PlayerContribution {
+  slot: PlayerSlot;
+  catId: string;
+  teaServed: number;
+  prepSteps: number;
+  mealsServed: number;
+  cleanupSteps: number;
+  registerCheckouts: number;
+  wakes: number;
+}
+
+export type StaffAwardKey = 'tea' | 'prep' | 'serve' | 'cleanup' | 'register' | 'wake';
+
+export interface StaffAwardWinner {
+  slot: PlayerSlot;
+  catId: string;
+}
+
+export interface StaffAwardItem {
+  key: StaffAwardKey;
+  icon: string;
+  title: string;
+  unit: string;
+  count: number;
+  winners: StaffAwardWinner[];
+}
+
 export interface EvaluationResult {
   rank: 'S' | 'A' | 'B' | 'C';
   totalScore: number;
+  difficultyKey: DifficultyKey;
+  playerCount: number;
   titleName: string;
   titleReason: string;
   chefComment: string;
@@ -353,6 +382,7 @@ export interface EvaluationResult {
   tips: CategoryScore[];
   allCategories: CategoryScore[];
   metrics: GameMetrics;
+  staffAwards?: StaffAwardItem[];
 }
 
 export interface InteractHint {

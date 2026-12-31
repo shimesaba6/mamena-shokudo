@@ -70,6 +70,7 @@ export interface NetChefState {
 
 export interface NetWorldSnapshot {
   seq: number;
+  phase: 'play' | 'result';
   elapsedSec: number;
   remainingSec: number;
   clockText: string;
@@ -81,6 +82,7 @@ export interface NetWorldSnapshot {
   totalSalesYen: number;
   playerRegisterMode: boolean;
   registerSession: ActiveRegisterSession | null;
+  resultData?: EvaluationResult | null;
   players: NetPlayerState[];
   chef: NetChefState;
   customers: NetCustomerState[];
