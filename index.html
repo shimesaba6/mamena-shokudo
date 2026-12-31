@@ -293,6 +293,11 @@
               </div>
             </div>
 
+            <div id="menu-seasonal-strip" class="chalk-seasonal-strip hidden">
+              <span id="menu-seasonal-icon" class="cs-icon">✨</span>
+              <span id="menu-seasonal-text">本日の季節メニュー：-</span>
+            </div>
+
             <div id="menu-register-rule-note" class="chalk-register-note hidden">
               💰 3〜4人営業特別ルール：レジ窓でセリフを聞いて <strong>500円（地元住民）</strong>／<strong>800円（通常）</strong> をお会計してね
             </div>
@@ -385,6 +390,13 @@
             <div id="hangout-seat-bar" class="hangout-seat-bar hidden">
               <button id="btn-open-babanuki" class="btn-seat-baba" type="button">🃏 ババ抜きを広げる</button>
               <button id="btn-hangout-standup" class="btn-seat-stand" type="button">🚶 席を立つ</button>
+            </div>
+            <!-- 一番右の冷蔵庫：イベントメニューとケーキ同時注文時のみ開く軽量2択ピッカー -->
+            <div id="fridge-right-picker" class="fridge-right-picker hidden" role="dialog" aria-label="右冷蔵庫から取り出す品を選ぶ">
+              <span class="frp-label">❄️ どれを取り出す？</span>
+              <button id="btn-fridge-pick-event" class="frp-btn frp-btn-event" type="button">🍜 季節メニュー</button>
+              <button id="btn-fridge-pick-cake" class="frp-btn frp-btn-cake" type="button">🍰 ケーキ</button>
+              <button id="btn-fridge-pick-close" class="frp-close" type="button" aria-label="閉じる">✕</button>
             </div>
             <div id="hud-action-pill" class="hud-action-pill hidden"></div>
             <div id="hud-carry-pill" class="hud-carry-pill">

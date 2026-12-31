@@ -14,6 +14,7 @@ import {
 } from './data/islandWeather';
 import { generateDailyMenu } from './data/menus';
 import { recordShiftSales } from './data/ranking';
+import { getActiveSeasonalEvent } from './data/seasonalEvents';
 import { createEmptyMetrics } from './engine/evaluator';
 import { GameEngine, type GameSnapshot } from './engine/gameEngine';
 import { MultiplayerManager, type NetRole } from './net/multiplayerManager';
@@ -31,6 +32,7 @@ import type {
   PlayerEntity,
   PlayerSlot,
   ScreenId,
+  SeasonalEventMenu,
 } from './types/game';
 import { BabanukiUiController } from './ui/babanukiUi';
 import { TouchControls } from './ui/touchControls';
@@ -52,12 +54,15 @@ async function bootstrap(): Promise<void> {
   let selectedDifficulty: DifficultyKey = 'normal';
   let selectedCatId: string = loadSavedPlayerCatId();
   let currentMenu: DailyMenu = generateDailyMenu();
+  let localSeasonalEvent: SeasonalEventMenu | null = getActiveSeasonalEvent();
+  let activeSeasonalEvent: SeasonalEventMenu | null = localSeasonalEvent;
   let localEnvironment: IslandEnvironment = createDefaultEnvironment();
   let userPaused = false;
   let localEmoteCooldownUntil = 0;
 
-  // Apply default sunny/current-season environment immediately & fetch live Osakishimojima weather once!
+  // Apply default sunny/current-season environment & real-date seasonal event menu!
   engine.setEnvironment(localEnvironment);
+  engine.setSeasonalEvent(localSeasonalEvent);
   renderer3D.setEnvironment(localEnvironment);
   ui.updateWeatherBadges(localEnvironment);
   void fetchOsakishimojimaWeather().then((fetched) => {
@@ -312,16 +317,17 @@ async function bootstrap(): Promise<void> {
         currentScreen = 'lobby';
       }
     },
-    onStartMenu: (menu, difficulty, playerCount) => {
+    onStartMenu: (menu, difficulty, playerCount, seasonalEvent) => {
       resultShownForShift = false;
       currentMenu = menu;
       selectedDifficulty = difficulty;
-      ui.updateMenuBoard(menu, difficulty);
+      activeSeasonalEvent = seasonalEvent ?? null;
+      ui.updateMenuBoard(menu, difficulty, activeSeasonalEvent);
       ui.setMenuRoleMode('guest', playerCount);
       currentScreen = 'menu';
       ui.showScreen('menu');
     },
-    onStartGame: (menu, difficulty) => {
+    onStartGame: (menu, difficulty, _playerCount, seasonalEvent) => {
       sound.unlock();
       sound.play('get');
       sound.startBgm();
@@ -330,6 +336,7 @@ async function bootstrap(): Promise<void> {
       resultShownForShift = false;
       currentMenu = menu;
       selectedDifficulty = difficulty;
+      activeSeasonalEvent = seasonalEvent ?? null;
       latestGuestNetState = null;
       lastGuestSeq = 0;
       guestKeysHeld.clear();
@@ -337,9 +344,10 @@ async function bootstrap(): Promise<void> {
       guestAnalogY = 0;
       ui.clearOrderTickets();
       ui.updateRegisterPanel(null, net.mySlot);
+      ui.updateFridgeRightPicker(null, net.mySlot);
       ui.updateBroadcastBar(null);
       ui.updateMakanaiUi(false, 'guest', 0);
-      ui.updateMenuBoard(menu, difficulty);
+      ui.updateMenuBoard(menu, difficulty, activeSeasonalEvent);
       ui.setPlayModeUi('shift', 'guest');
       babanukiUi.reset();
       renderer3D.resetForNewShift();
@@ -443,6 +451,9 @@ async function bootstrap(): Promise<void> {
     },
     onGuestStandUp: (slot) => {
       engine.standUpSlot(slot);
+    },
+    onGuestFridgePick: (slot, pick) => {
+      engine.resolveFridgeRightPick(slot, pick);
     },
     onGuestDisconnected: (slot) => {
       if (currentScreen === 'play' && !engine.finished) {
@@ -668,9 +679,10 @@ async function bootstrap(): Promise<void> {
     sound.unlock();
     sound.play('orderPop');
     currentMenu = generateDailyMenu();
-    ui.updateMenuBoard(currentMenu, selectedDifficulty);
+    activeSeasonalEvent = localSeasonalEvent;
+    ui.updateMenuBoard(currentMenu, selectedDifficulty, activeSeasonalEvent);
     ui.setMenuRoleMode('host', net.getActiveSlots().length);
-    net.broadcastStartMenu(currentMenu, selectedDifficulty);
+    net.broadcastStartMenu(currentMenu, selectedDifficulty, activeSeasonalEvent);
     currentScreen = 'menu';
     ui.showScreen('menu');
   });
@@ -772,10 +784,11 @@ async function bootstrap(): Promise<void> {
     sound.stopBgm();
     babanukiUi.reset();
     currentMenu = generateDailyMenu();
-    ui.updateMenuBoard(currentMenu, selectedDifficulty);
+    activeSeasonalEvent = localSeasonalEvent;
+    ui.updateMenuBoard(currentMenu, selectedDifficulty, activeSeasonalEvent);
     ui.setMenuRoleMode(net.role, net.getActiveSlots().length);
     if (net.role === 'host') {
-      net.broadcastStartMenu(currentMenu, selectedDifficulty);
+      net.broadcastStartMenu(currentMenu, selectedDifficulty, activeSeasonalEvent);
     }
     currentScreen = 'menu';
     ui.showScreen('menu');
@@ -807,7 +820,8 @@ async function bootstrap(): Promise<void> {
     sound.play('orderPop');
     net.leaveRoom();
     currentMenu = generateDailyMenu();
-    ui.updateMenuBoard(currentMenu, selectedDifficulty);
+    activeSeasonalEvent = localSeasonalEvent;
+    ui.updateMenuBoard(currentMenu, selectedDifficulty, activeSeasonalEvent);
     ui.setMenuRoleMode('solo', 1);
     currentScreen = 'menu';
     ui.showScreen('menu');
@@ -818,9 +832,9 @@ async function bootstrap(): Promise<void> {
     sound.unlock();
     sound.play('orderPop');
     currentMenu = generateDailyMenu();
-    ui.updateMenuBoard(currentMenu, selectedDifficulty);
+    ui.updateMenuBoard(currentMenu, selectedDifficulty, activeSeasonalEvent);
     if (net.role === 'host') {
-      net.broadcastStartMenu(currentMenu, selectedDifficulty);
+      net.broadcastStartMenu(currentMenu, selectedDifficulty, activeSeasonalEvent);
     }
   });
 
@@ -842,25 +856,33 @@ async function bootstrap(): Promise<void> {
     ui.closeHowtoModal();
     ui.clearOrderTickets();
     ui.updateRegisterPanel(null, 1);
+    ui.updateFridgeRightPicker(null, 1);
     ui.updateBroadcastBar(null);
     ui.updateMakanaiUi(false, net.role, 0);
     ui.setPlayModeUi('shift', net.role);
     babanukiUi.reset();
-    ui.updateMenuBoard(currentMenu, selectedDifficulty);
+    activeSeasonalEvent = localSeasonalEvent;
+    ui.updateMenuBoard(currentMenu, selectedDifficulty, activeSeasonalEvent);
     engine.setEnvironment(localEnvironment);
     renderer3D.setEnvironment(localEnvironment);
     ui.updateWeatherBadges(localEnvironment);
     sound.setRainAmbient(localEnvironment.weather === 'rainy');
     const activeSlots = net.getActiveSlots();
     const slotCatIds = net.role === 'host' ? net.getSlotCatIds() : { 1: selectedCatId };
-    engine.startNewShift(selectedDifficulty, currentMenu, activeSlots, slotCatIds);
+    engine.startNewShift(
+      selectedDifficulty,
+      currentMenu,
+      activeSlots,
+      slotCatIds,
+      activeSeasonalEvent
+    );
     if (touchControls.isPortraitBlocked()) {
       engine.setPaused(true);
     }
     renderer3D.resetForNewShift();
 
     if (net.role === 'host') {
-      net.broadcastStartGame(currentMenu, selectedDifficulty);
+      net.broadcastStartGame(currentMenu, selectedDifficulty, activeSeasonalEvent);
     }
 
     currentScreen = 'play';
@@ -885,10 +907,11 @@ async function bootstrap(): Promise<void> {
     sound.play('orderPop');
     resultShownForShift = false;
     currentMenu = generateDailyMenu();
-    ui.updateMenuBoard(currentMenu, selectedDifficulty);
+    activeSeasonalEvent = localSeasonalEvent;
+    ui.updateMenuBoard(currentMenu, selectedDifficulty, activeSeasonalEvent);
     ui.setMenuRoleMode(net.role, net.getActiveSlots().length);
     if (net.role === 'host') {
-      net.broadcastStartMenu(currentMenu, selectedDifficulty);
+      net.broadcastStartMenu(currentMenu, selectedDifficulty, activeSeasonalEvent);
     }
     currentScreen = 'menu';
     ui.showScreen('menu');
@@ -1065,6 +1088,31 @@ async function bootstrap(): Promise<void> {
   document.getElementById('btn-reg-close')?.addEventListener('click', (e) => {
     e.stopPropagation();
     closeLocalRegister();
+  });
+
+  // ---- Rightmost Fridge 2-Choice Picker (Seasonal Event vs Cake when both ordered!) ----
+  const pickRightFridge = (pick: 'event' | 'cake' | 'cancel') => {
+    sound.unlock();
+    if (net.role === 'guest') {
+      net.sendGuestFridgePick(pick);
+    } else {
+      engine.resolveFridgeRightPick(1, pick);
+    }
+  };
+  document.getElementById('fridge-right-picker')?.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+  });
+  document.getElementById('btn-fridge-pick-event')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pickRightFridge('event');
+  });
+  document.getElementById('btn-fridge-pick-cake')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pickRightFridge('cake');
+  });
+  document.getElementById('btn-fridge-pick-close')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pickRightFridge('cancel');
   });
 
   // Keyboard controls (Solo, Host, AND Guest!)
@@ -1303,6 +1351,8 @@ async function bootstrap(): Promise<void> {
       state: nc.state,
       resumeState: 'waiting_tea',
       menuChoice: nc.menuChoice,
+      cafeOrder: nc.cafeOrder ?? null,
+      cafeBonusYen: 0,
       path: nc.isWalking ? [{ x: nc.x, y: nc.y }] : [],
       stateTimer: nc.stateTimer,
       idleTimer: 0,
@@ -1342,6 +1392,8 @@ async function bootstrap(): Promise<void> {
       neighborVisitor: st.neighborVisitor ?? null,
       placedGifts: st.placedGifts ?? [],
       activeBroadcast: st.activeBroadcast ?? null,
+      activeSeasonalEvent: st.activeSeasonalEvent ?? activeSeasonalEvent,
+      fridgeRightPrompt: st.fridgeRightPrompt ?? null,
       hangout: st.hangout ?? null,
       player: localPlayer,
       players,
@@ -1406,6 +1458,7 @@ async function bootstrap(): Promise<void> {
             hudAccum = 0;
             ui.updateHud(guestSnap);
             ui.updateRegisterPanel(guestSnap.registerSession, net.mySlot);
+            ui.updateFridgeRightPicker(guestSnap.fridgeRightPrompt, net.mySlot);
             ui.updateBroadcastBar(guestSnap.activeBroadcast);
             ui.updateMakanaiUi(
               guestSnap.phase === 'makanai',
@@ -1450,6 +1503,7 @@ async function bootstrap(): Promise<void> {
           hudAccum = 0;
           ui.updateHud(snap);
           ui.updateRegisterPanel(snap.registerSession, 1);
+          ui.updateFridgeRightPicker(snap.fridgeRightPrompt, 1);
           ui.updateBroadcastBar(snap.activeBroadcast);
           ui.updateMakanaiUi(snap.phase === 'makanai', net.role, snap.makanaiRemainingSec);
           babanukiUi.update(

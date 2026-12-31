@@ -13,9 +13,32 @@ export const PLAYER_SLOT_COLORS: Record<PlayerSlot, { ring: string; badgeBg: str
   4: { ring: '#22c55e', badgeBg: '#16a34a', label: '4P' },
 };
 
-export type MenuChoice = 'A' | 'B';
+export type MenuChoice = 'A' | 'B' | 'EVENT';
 
 export type SideType = 'salad' | 'kobachi';
+
+export interface SeasonalEventMenu {
+  id: string;
+  name: string;
+  shortName: string;
+  icon: string;
+  seasonTag: string;
+  color: string;
+  priceYen: number;
+}
+
+export interface CafeOrderState {
+  needsCoffee: boolean;
+  needsCake: boolean;
+  coffeeServed: boolean;
+  cakeServed: boolean;
+  bonusYen: number;
+}
+
+export interface FridgeRightPrompt {
+  slot: PlayerSlot;
+  eventMenu: SeasonalEventMenu;
+}
 
 export interface LunchSet {
   choice: MenuChoice;
@@ -74,6 +97,7 @@ export type StationType =
   | 'fridge'
   | 'prep_counter'
   | 'soup_station'
+  | 'coffee_station'
   | 'sink'
   | 'dish_cupboard'
   | 'stove'
@@ -114,7 +138,7 @@ export interface StationDef {
   w: number;
   h: number;
   interactTiles: GridPoint[];
-  fridgeKind?: 'salad' | 'kobachi' | 'auto';
+  fridgeKind?: 'salad' | 'kobachi' | 'event_cake';
   teaCupCount?: number;
   traySlotIds?: number[];
 }
@@ -133,6 +157,10 @@ export type PlayerCarryItem =
   | { kind: 'side'; sideType: SideType; label: string }
   | { kind: 'soup'; label: string }
   | { kind: 'tray_ready'; tableId: number; menuChoice: MenuChoice }
+  | { kind: 'event_dish'; eventId: string; icon: string; label: string; color: string }
+  | { kind: 'coffee' }
+  | { kind: 'cake' }
+  | { kind: 'cafe_set' }
   | { kind: 'dirty_dishes'; tableId: number; dirtySince: number }
   | { kind: 'clean_dishes'; tableId: number; dirtySince: number };
 
@@ -153,6 +181,8 @@ export type CustomerState =
   | 'playing'
   | 'waking_up'
   | 'eating'
+  | 'waiting_cafe'
+  | 'cafe_enjoying'
   | 'walking_to_register'
   | 'waiting_register'
   | 'register_sleeping'
@@ -169,8 +199,10 @@ export interface CustomerEntity {
   y: number;
   facing: number; // 1 right, -1 left
   state: CustomerState;
-  resumeState: 'waiting_tea' | 'waiting_order' | 'waiting_food' | 'waiting_register';
+  resumeState: 'waiting_tea' | 'waiting_order' | 'waiting_food' | 'waiting_cafe' | 'waiting_register';
   menuChoice: MenuChoice | null;
+  cafeOrder: CafeOrderState | null;
+  cafeBonusYen: number;
   path: GridPoint[];
   stateTimer: number;
   idleTimer: number; // counts toward sleeping/playing
@@ -302,6 +334,7 @@ export interface HangoutTableTea {
   seatIndex: number;
   x: number;
   y: number;
+  kind?: 'tea' | 'coffee';
 }
 
 export interface HangoutMikanPeel {
@@ -394,7 +427,7 @@ export interface PlayerEntity {
 }
 
 export interface BusyAction {
-  kind: 'dressing' | 'washing' | 'pouring_tea' | 'ladling_soup';
+  kind: 'dressing' | 'washing' | 'pouring_tea' | 'ladling_soup' | 'brewing_coffee';
   targetId: string;
   slotId?: number;
   progress: number; // 0..1
@@ -418,6 +451,10 @@ export interface TableRuntime {
   hasTeaCup: boolean;
   hasServedMeal: boolean;
   servedMenuChoice: MenuChoice | null;
+  hasEventDish?: boolean;
+  eventDishColor?: string;
+  hasCafeCoffee?: boolean;
+  hasCafeCake?: boolean;
 }
 
 export interface FloatingEffect {

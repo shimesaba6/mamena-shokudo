@@ -57,6 +57,7 @@ import type {
   DifficultyKey,
   EvaluationResult,
   FloatingEffect,
+  FridgeRightPrompt,
   GameMetrics,
   GameMode,
   GamePhase,
@@ -73,6 +74,7 @@ import type {
   PlayerContribution,
   PlayerEntity,
   PlayerSlot,
+  SeasonalEventMenu,
   SideType,
   StationDef,
   TableDef,
@@ -118,6 +120,8 @@ export interface GameSnapshot {
   neighborVisitor: NetNeighborState | null;
   placedGifts: PlacedGift[];
   activeBroadcast: ActiveBroadcastState | null;
+  activeSeasonalEvent: SeasonalEventMenu | null;
+  fridgeRightPrompt: FridgeRightPrompt | null;
   hangout: HangoutRuntimeState | null;
   player: PlayerEntity; // Active local viewer's player (defaults to 1P on host/solo)
   players: PlayerEntity[]; // All 1..4 players in session
@@ -161,7 +165,12 @@ export class GameEngine {
   public neighborVisitor: NeighborVisitorState | null = null;
   public placedGifts: PlacedGift[] = [];
   public activeBroadcast: ActiveBroadcastState | null = null;
+  public activeSeasonalEvent: SeasonalEventMenu | null = null;
+  public fridgeRightPrompt: FridgeRightPrompt | null = null;
   public lastResult: EvaluationResult | null = null;
+
+  private eventOrdersSpawnedThisShift = 0;
+  private cafeOrdersSpawnedThisShift = 0;
 
   // Hangout ("まめな食堂で過ごすモード") state
   public hangoutTableTeas: HangoutTableTea[] = [];
@@ -223,12 +232,21 @@ export class GameEngine {
     this.environment = { ...env };
   }
 
+  public setSeasonalEvent(ev: SeasonalEventMenu | null): void {
+    this.activeSeasonalEvent = ev ? { ...ev } : null;
+  }
+
   public startNewShift(
     difficultyKey: DifficultyKey,
     menu: DailyMenu,
     activeSlots: PlayerSlot[] = [1],
-    slotCatIds: Partial<Record<PlayerSlot, string>> = {}
+    slotCatIds: Partial<Record<PlayerSlot, string>> = {},
+    seasonalEvent: SeasonalEventMenu | null = this.activeSeasonalEvent
   ): void {
+    this.activeSeasonalEvent = seasonalEvent ? { ...seasonalEvent } : null;
+    this.fridgeRightPrompt = null;
+    this.eventOrdersSpawnedThisShift = 0;
+    this.cafeOrdersSpawnedThisShift = 0;
     const baseDiff = DIFFICULTIES[difficultyKey];
     const pCount = Math.max(1, Math.min(4, activeSlots.length));
 
@@ -379,6 +397,7 @@ export class GameEngine {
     this.chefOrders = [];
     this.effects = [];
     this.activeRegisterSession = null;
+    this.fridgeRightPrompt = null;
     this.metrics = createEmptyMetrics();
     this.metrics.wasThreePlayerRegisterMode = pCount >= 3;
     this.tables = TABLES.map((t) => ({
@@ -389,6 +408,9 @@ export class GameEngine {
       hasTeaCup: false,
       hasServedMeal: false,
       servedMenuChoice: null,
+      hasEventDish: false,
+      hasCafeCoffee: false,
+      hasCafeCake: false,
     }));
   }
 
@@ -535,9 +557,12 @@ export class GameEngine {
 
     const wasManualRegister = this.isPlayerRegisterActive();
 
-    // If disconnecting player was operating the register, release it immediately!
+    // If disconnecting player was operating the register or fridge prompt, release immediately!
     if (this.activeRegisterSession?.operatorSlot === slot) {
       this.closeRegisterSession(slot);
+    }
+    if (this.fridgeRightPrompt?.slot === slot) {
+      this.fridgeRightPrompt = null;
     }
 
     // If disconnecting guest was holding a ready meal tray, return it to a free prep counter slot!
@@ -825,6 +850,8 @@ export class GameEngine {
         : null,
       placedGifts: this.placedGifts,
       activeBroadcast: this.activeBroadcast,
+      activeSeasonalEvent: this.activeSeasonalEvent,
+      fridgeRightPrompt: this.fridgeRightPrompt,
       hangout:
         this.mode === 'hangout'
           ? {
@@ -926,6 +953,8 @@ export class GameEngine {
             remainingSec: Number(this.activeBroadcast.remainingSec.toFixed(1)),
           }
         : null,
+      activeSeasonalEvent: this.activeSeasonalEvent,
+      fridgeRightPrompt: this.fridgeRightPrompt,
       hangout:
         this.mode === 'hangout'
           ? {
@@ -996,6 +1025,7 @@ export class GameEngine {
         isWalking: c.path.length > 0,
         isLocalResident: c.isLocalResident,
         registerLineId: c.registerLineId,
+        cafeOrder: c.cafeOrder,
       })),
       tables: this.tables,
       trays: this.trays.map((tr) => ({
@@ -1038,6 +1068,7 @@ export class GameEngine {
   public triggerPlayerInteract(slot: PlayerSlot): void {
     if (this.paused || this.finished || this.phase !== 'play') return;
     if (this.activeRegisterSession?.operatorSlot === slot) return;
+    if (this.fridgeRightPrompt?.slot === slot) return;
     const p = this.getPlayerBySlot(slot);
     if (!p || p.busyAction) return;
 
@@ -1255,6 +1286,7 @@ export class GameEngine {
     this.updateChef(dt);
     this.updateCustomers(dt);
     this.updateRegisterSession();
+    this.updateFridgeRightPrompt();
     this.updateEffects(dt);
     for (const p of this.players) {
       if (p.active) {
@@ -1446,6 +1478,8 @@ export class GameEngine {
       state: 'entering',
       resumeState: 'waiting_tea',
       menuChoice: null,
+      cafeOrder: null,
+      cafeBonusYen: 0,
       path: approachPath,
       stateTimer: 0,
       idleTimer: 0,
@@ -1617,6 +1651,19 @@ export class GameEngine {
     if (action.kind === 'pouring_tea') {
       p.carry = { kind: 'tea' };
       this.spawnEffect(p.x + 0.5, p.y, '🍵 お茶OK!', '#6f9c58');
+    } else if (action.kind === 'brewing_coffee') {
+      if (p.carry.kind === 'cake') {
+        p.carry = { kind: 'cafe_set' };
+        this.emitSound('get');
+        this.spawnEffect(p.x + 0.5, p.y, '☕🍰 カフェセット完成!', '#7a4822');
+      } else {
+        p.carry = { kind: 'coffee' };
+        this.emitSound('get');
+        this.spawnEffect(p.x + 0.5, p.y, '☕ 淹れたてコーヒー!', '#6b3e1f');
+      }
+      if (this.mode === 'hangout') {
+        this.setPlayerSpeech(p, 'いい香り〜☕', 2.4);
+      }
     } else if (action.kind === 'ladling_soup') {
       p.carry = { kind: 'soup', label: this.menu.soupShort };
       this.spawnEffect(p.x + 0.5, p.y, '🍲 スープOK!', '#d98a36');
@@ -1684,6 +1731,10 @@ export class GameEngine {
       }
 
       case 'fridge': {
+        if (st.fridgeKind === 'event_cake') {
+          this.interactWithRightFridge(p, st);
+          break;
+        }
         if (p.carry.kind === 'side') {
           p.carry = { kind: 'empty' };
           this.emitSound('fridgeOpen');
@@ -1709,6 +1760,28 @@ export class GameEngine {
         } else {
           this.emitSound('errorSoft');
           this.spawnEffect(p.x + 0.5, p.y - 0.3, 'てぶらで冷蔵庫を開けようにゃ', '#b4654a');
+        }
+        break;
+      }
+
+      case 'coffee_station': {
+        if (p.carry.kind === 'coffee') {
+          p.carry = { kind: 'empty' };
+          this.emitSound('trayPlace');
+          this.spawnEffect(st.x + 0.5, st.y + 0.5, '☕ コーヒーを戻したよ', '#7b5b42');
+        } else if (p.carry.kind === 'empty' || p.carry.kind === 'cake') {
+          this.emitSound('teaPour');
+          p.busyAction = {
+            kind: 'brewing_coffee',
+            targetId: st.id,
+            progress: 0,
+            duration: 1.9,
+            x: st.x + 0.5,
+            y: st.y + 0.8,
+          };
+        } else {
+          this.emitSound('errorSoft');
+          this.spawnEffect(p.x + 0.5, p.y - 0.3, 'てぶらかケーキを持ってドリップしてね☕', '#b4654a');
         }
         break;
       }
@@ -1867,9 +1940,10 @@ export class GameEngine {
     const entry = getRegisterDialogueById(cust.registerLineId);
 
     if (amount === expected) {
+      const bonus = cust.cafeBonusYen || 0;
       this.metrics.checkoutsCompleted++;
       this.metrics.playerCheckoutsCompleted++;
-      this.metrics.totalSalesYen += amount;
+      this.metrics.totalSalesYen += amount + bonus;
       this.recordContribution(slot, 'registerCheckouts', 1);
       if (session.wrongAttempts === 0) {
         this.metrics.registerPerfectCount++;
@@ -1877,7 +1951,12 @@ export class GameEngine {
 
       this.emitSound('registerBell');
       this.emitSound('get');
-      this.spawnEffect(15.5, 20.1, `💰 ${amount}円 ありがとうにゃ！`, '#d9982b');
+      this.spawnEffect(
+        15.5,
+        20.1,
+        bonus > 0 ? `💰 ${amount}円＋カフェ${bonus}円 ありがとう！` : `💰 ${amount}円 ありがとうにゃ！`,
+        '#d9982b'
+      );
 
       cust.state = 'leaving';
       cust.registerQueueSlot = -1;
@@ -1948,6 +2027,105 @@ export class GameEngine {
     }
 
     session.queueCount = this.getRegisterWaitingCustomers().length + 1;
+  }
+
+  private interactWithRightFridge(p: PlayerEntity, st: StationDef): void {
+    // Putting event dish or cake back cleanly
+    if (p.carry.kind === 'event_dish' || p.carry.kind === 'cake') {
+      p.carry = { kind: 'empty' };
+      this.emitSound('fridgeOpen');
+      this.spawnEffect(st.x + 1, st.y, '冷蔵庫へ戻したよ❄️', '#5c8aa6');
+      return;
+    }
+
+    // Smart combo: holding coffee -> grab cake directly into coffee & cake set!
+    if (p.carry.kind === 'coffee') {
+      p.carry = { kind: 'cafe_set' };
+      this.emitSound('fridgeOpen');
+      this.emitSound('get');
+      this.spawnEffect(st.x + 1, st.y, '☕🍰 コーヒー＆ケーキセット!', '#c45b78');
+      return;
+    }
+
+    if (p.carry.kind !== 'empty') {
+      this.emitSound('errorSoft');
+      this.spawnEffect(p.x + 0.5, p.y - 0.3, 'てぶらかコーヒーを持って開けようにゃ❄️', '#b4654a');
+      return;
+    }
+
+    const ev = this.activeSeasonalEvent;
+    const hasEventOrder = this.customers.some(
+      (c) => c.menuChoice === 'EVENT' && c.state === 'waiting_food'
+    );
+    const hasCakeOrder = this.customers.some(
+      (c) => c.state === 'waiting_cafe' && c.cafeOrder?.needsCake && !c.cafeOrder.cakeServed
+    );
+
+    // If BOTH an event dish AND a cake are currently ordered -> show crisp 2-button choice popup!
+    if (ev && hasEventOrder && hasCakeOrder) {
+      this.fridgeRightPrompt = { slot: p.slot, eventMenu: ev };
+      this.emitSound('fridgeOpen');
+      return;
+    }
+
+    if (ev && (hasEventOrder || !hasCakeOrder)) {
+      p.carry = {
+        kind: 'event_dish',
+        eventId: ev.id,
+        icon: ev.icon,
+        label: ev.shortName,
+        color: ev.color,
+      };
+      this.emitSound('fridgeOpen');
+      this.emitSound('get');
+      this.spawnEffect(st.x + 1, st.y, `${ev.icon} ${ev.shortName}OK!`, '#c46b28');
+      return;
+    }
+
+    p.carry = { kind: 'cake' };
+    this.emitSound('fridgeOpen');
+    this.emitSound('get');
+    this.spawnEffect(st.x + 1, st.y, '🍰 手作りケーキOK!', '#c45b78');
+  }
+
+  public resolveFridgeRightPick(slot: PlayerSlot, pick: 'event' | 'cake' | 'cancel'): void {
+    const prompt = this.fridgeRightPrompt;
+    if (!prompt || prompt.slot !== slot) return;
+    this.fridgeRightPrompt = null;
+    if (pick === 'cancel') return;
+
+    const p = this.getPlayerBySlot(slot);
+    if (!p || p.carry.kind !== 'empty') return;
+
+    if (pick === 'event') {
+      const ev = prompt.eventMenu;
+      p.carry = {
+        kind: 'event_dish',
+        eventId: ev.id,
+        icon: ev.icon,
+        label: ev.shortName,
+        color: ev.color,
+      };
+      this.emitSound('get');
+      this.spawnEffect(p.x + 0.5, p.y - 0.3, `${ev.icon} ${ev.shortName}OK!`, '#c46b28');
+    } else {
+      p.carry = { kind: 'cake' };
+      this.emitSound('get');
+      this.spawnEffect(p.x + 0.5, p.y - 0.3, '🍰 手作りケーキOK!', '#c45b78');
+    }
+  }
+
+  private updateFridgeRightPrompt(): void {
+    if (!this.fridgeRightPrompt) return;
+    const op = this.getPlayerBySlot(this.fridgeRightPrompt.slot);
+    if (!op || op.carry.kind !== 'empty') {
+      this.fridgeRightPrompt = null;
+      return;
+    }
+    const d = Math.min(Math.hypot(op.x - 19, op.y - 6), Math.hypot(op.x - 20, op.y - 6));
+    if (d > 2.4) {
+      this.fridgeRightPrompt = null;
+    }
   }
 
   private decideFridgeSide(st: StationDef): SideType {
@@ -2048,6 +2226,23 @@ export class GameEngine {
       cust.state = 'waiting_food';
       cust.idleTimer = 0;
       cust.hadDistractionThisWait = false;
+
+      if (cust.menuChoice === 'EVENT' && this.activeSeasonalEvent) {
+        const ev = this.activeSeasonalEvent;
+        cust.bubbleText = `${ev.icon} ${ev.name}楽しみだにゃ♪`;
+        cust.bubbleTimer = 2.4;
+        this.metrics.orderRelayTimes.push(Math.max(0.5, this.elapsedSec - (cust.orderReadyAt || this.elapsedSec)));
+        this.recordContribution(p.slot, 'prepSteps', 1);
+        this.emitSound('get');
+        this.spawnEffect(
+          tblDef.x + tblDef.w / 2,
+          tblDef.y,
+          `${ev.icon} ${tblDef.badge}${ev.shortName}（右冷蔵庫へ！）`,
+          '#c95c2b'
+        );
+        return;
+      }
+
       cust.bubbleText = `${cust.menuChoice}ランチお願いにゃ♪`;
       cust.bubbleTimer = 2.0;
       p.memos.push({
@@ -2066,13 +2261,45 @@ export class GameEngine {
       return;
     }
 
-    // 4. Deliver ready meal tray
+    // 4. Deliver ready meal tray OR seasonal event dish!
     if (cust && cust.state === 'waiting_food') {
+      if (cust.menuChoice === 'EVENT') {
+        if (p.carry.kind === 'event_dish') {
+          const evIcon = p.carry.icon;
+          const evColor = p.carry.color;
+          p.carry = { kind: 'empty' };
+          tblRt.hasServedMeal = true;
+          tblRt.hasEventDish = true;
+          tblRt.eventDishColor = evColor;
+          tblRt.servedMenuChoice = 'EVENT';
+          cust.foodServedAt = this.elapsedSec;
+          const serveDur = Math.max(1, this.elapsedSec - (cust.orderTakenAt || cust.seatedAt));
+          this.metrics.serveTimes.push(serveDur);
+          this.metrics.mealsServed++;
+          this.recordContribution(p.slot, 'mealsServed', 1);
+          cust.state = 'eating';
+          cust.stateTimer =
+            this.difficulty.eatDurationMin +
+            Math.random() * (this.difficulty.eatDurationMax - this.difficulty.eatDurationMin);
+          cust.idleTimer = 0;
+          cust.bubbleText = `${evIcon} 季節限定おいしそうにゃ〜✨`;
+          cust.bubbleTimer = 3.2;
+          this.emitSound('serve');
+          this.emitSound('get');
+          this.spawnEffect(tblDef.x + tblDef.w / 2, tblDef.y, `${evIcon} 季節メニュー提供✨`, '#d46b2a');
+          return;
+        }
+        this.emitSound('errorSoft');
+        this.spawnEffect(tblDef.x + tblDef.w / 2, tblDef.y, '一番右の冷蔵庫から季節メニューを取ってね❄️', '#b85c44');
+        return;
+      }
+
       if (p.carry.kind === 'tray_ready') {
         if (p.carry.tableId === tableId) {
           const servedChoice = p.carry.menuChoice;
           p.carry = { kind: 'empty' };
           tblRt.hasServedMeal = true;
+          tblRt.hasEventDish = false;
           tblRt.servedMenuChoice = servedChoice;
           cust.foodServedAt = this.elapsedSec;
           const serveDur = Math.max(1, this.elapsedSec - (cust.orderTakenAt || cust.seatedAt));
@@ -2107,12 +2334,85 @@ export class GameEngine {
       }
     }
 
+    // 4b. Deliver Post-Meal Cafe items (Coffee / Cake / Coffee & Cake Set!)
+    if (cust && cust.state === 'waiting_cafe' && cust.cafeOrder) {
+      const ord = cust.cafeOrder;
+      let servedSomething = false;
+
+      if (p.carry.kind === 'cafe_set') {
+        if (!ord.coffeeServed) {
+          ord.coffeeServed = true;
+          tblRt.hasCafeCoffee = true;
+          servedSomething = true;
+        }
+        if (ord.needsCake && !ord.cakeServed) {
+          ord.cakeServed = true;
+          tblRt.hasCafeCake = true;
+          servedSomething = true;
+          p.carry = { kind: 'empty' };
+        } else if (servedSomething) {
+          // Customer only wanted coffee -> keep the extra cake safely in hand!
+          p.carry = { kind: 'cake' };
+        }
+      } else if (p.carry.kind === 'coffee' && !ord.coffeeServed) {
+        ord.coffeeServed = true;
+        tblRt.hasCafeCoffee = true;
+        p.carry = { kind: 'empty' };
+        servedSomething = true;
+      } else if (p.carry.kind === 'cake' && ord.needsCake && !ord.cakeServed) {
+        ord.cakeServed = true;
+        tblRt.hasCafeCake = true;
+        p.carry = { kind: 'empty' };
+        servedSomething = true;
+      }
+
+      if (servedSomething) {
+        cust.idleTimer = 0;
+        this.emitSound('get');
+        const allCafeDone = ord.coffeeServed && (!ord.needsCake || ord.cakeServed);
+        if (allCafeDone) {
+          cust.cafeBonusYen = ord.bonusYen;
+          cust.state = 'cafe_enjoying';
+          cust.stateTimer = 6.0;
+          cust.bubbleText = ord.needsCake
+            ? '☕🍰 食後の幸せタイムにゃ〜♪'
+            : '☕ いい香り〜ほっとするにゃ♪';
+          cust.bubbleTimer = 4.2;
+          this.metrics.mealsServed++;
+          this.recordContribution(p.slot, 'mealsServed', 1);
+          this.emitSound('serve');
+          this.spawnEffect(
+            tblDef.x + tblDef.w / 2,
+            tblDef.y,
+            ord.needsCake ? '☕🍰 カフェセット提供✨' : '☕ 食後コーヒー提供✨',
+            '#8c5024'
+          );
+        } else {
+          const remainLabel = !ord.coffeeServed ? '☕ あとコーヒーもお願いにゃ♪' : '🍰 あとケーキもお願いにゃ♪';
+          cust.bubbleText = remainLabel;
+          cust.bubbleTimer = 999;
+          this.spawnEffect(tblDef.x + tblDef.w / 2, tblDef.y, 'あと1品お届けしてね♪', '#8c5024');
+        }
+        return;
+      }
+
+      this.emitSound('errorSoft');
+      const needHint = !ord.coffeeServed
+        ? 'レジ横のコーヒー用具で淹れてきてね☕'
+        : '一番右の冷蔵庫からケーキを取ってね🍰';
+      this.spawnEffect(tblDef.x + tblDef.w / 2, tblDef.y, needHint, '#8c5024');
+      return;
+    }
+
     // 5. Clear dirty dishes
     if (tblRt.dirty && tblRt.occupantUid === null) {
       if (p.carry.kind === 'empty') {
         tblRt.dirty = false;
         tblRt.hasTeaCup = false;
         tblRt.hasServedMeal = false;
+        tblRt.hasEventDish = false;
+        tblRt.hasCafeCoffee = false;
+        tblRt.hasCafeCake = false;
         tblRt.servedMenuChoice = null;
         p.carry = { kind: 'dirty_dishes', tableId, dirtySince: tblRt.dirtySince };
         this.recordContribution(p.slot, 'cleanupSteps', 1);
@@ -2503,11 +2803,18 @@ export class GameEngine {
         if (chef.actionTimer <= 0) {
           const cust = this.customers.find((c) => c.uid === chef.activeCustomerUid);
           if (cust) {
-            const salePrice = cust.isLocalResident ? LOCAL_PRICE_YEN : TOURIST_PRICE_YEN;
+            const basePrice = cust.isLocalResident ? LOCAL_PRICE_YEN : TOURIST_PRICE_YEN;
+            const bonus = cust.cafeBonusYen || 0;
+            const salePrice = basePrice + bonus;
             this.metrics.checkoutsCompleted++;
             this.metrics.totalSalesYen += salePrice;
             this.emitSound('registerBell');
-            this.spawnEffect(15.5, 20.5, `チーン♪ 会計完了 ¥${salePrice}`, '#d9982b');
+            this.spawnEffect(
+              15.5,
+              20.5,
+              bonus > 0 ? `チーン♪ 会計 ¥${basePrice}+カフェ¥${bonus}` : `チーン♪ 会計完了 ¥${salePrice}`,
+              '#d9982b'
+            );
             cust.state = 'leaving';
             cust.registerQueueSlot = -1;
             cust.bubbleText = 'また来るにゃ〜！';
@@ -2643,12 +2950,20 @@ export class GameEngine {
         case 'deciding': {
           c.stateTimer -= dt;
           if (c.stateTimer <= 0) {
-            c.menuChoice = Math.random() < 0.5 ? 'A' : 'B';
+            const ev = this.activeSeasonalEvent;
+            const evChance = this.eventOrdersSpawnedThisShift === 0 ? 0.52 : 0.3;
+            if (ev && Math.random() < evChance) {
+              c.menuChoice = 'EVENT';
+              this.eventOrdersSpawnedThisShift++;
+              c.bubbleText = `${ev.icon} ${ev.name}にするにゃ！`;
+            } else {
+              c.menuChoice = Math.random() < 0.5 ? 'A' : 'B';
+              c.bubbleText = `${c.menuChoice}ランチにするにゃ！`;
+            }
             c.state = 'waiting_order';
             c.orderReadyAt = this.elapsedSec;
             c.idleTimer = 0;
-            c.bubbleText = `${c.menuChoice}ランチにするにゃ！`;
-            c.bubbleTimer = 2.2;
+            c.bubbleTimer = 2.6;
             this.emitSound('catMeow');
           }
           break;
@@ -2656,7 +2971,8 @@ export class GameEngine {
 
         case 'waiting_tea':
         case 'waiting_order':
-        case 'waiting_food': {
+        case 'waiting_food':
+        case 'waiting_cafe': {
           c.idleTimer += dt;
           if (c.idleTimer >= this.difficulty.idleToDistractedSec) {
             c.resumeState = c.state;
@@ -2712,31 +3028,41 @@ export class GameEngine {
           c.stateTimer -= dt;
           if (c.stateTimer <= 0) {
             const tblRt = this.tables.find((t) => t.tableId === c.tableId);
-            if (tblRt) {
-              tblRt.occupantUid = null;
-              tblRt.dirty = true;
-              tblRt.dirtySince = this.elapsedSec;
-              tblRt.hasServedMeal = false;
-            }
-
-            const usedSlots = new Set(
-              this.customers
-                .filter((other) => other.registerQueueSlot >= 0)
-                .map((other) => other.registerQueueSlot)
-            );
-            let qSlot = 0;
-            for (let s = 0; s < REGISTER_QUEUE_POSITIONS.length; s++) {
-              if (!usedSlots.has(s)) {
-                qSlot = s;
-                break;
+            const remaining = SHIFT_DURATION_SECONDS - this.elapsedSec;
+            const cafeChance = this.cafeOrdersSpawnedThisShift === 0 ? 0.42 : 0.27;
+            if (remaining > 28 && !c.cafeOrder && Math.random() < cafeChance) {
+              this.cafeOrdersSpawnedThisShift++;
+              const needsCake = Math.random() < 0.56;
+              c.cafeOrder = {
+                needsCoffee: true,
+                needsCake,
+                coffeeServed: false,
+                cakeServed: false,
+                bonusYen: needsCake ? 450 : 250,
+              };
+              c.state = 'waiting_cafe';
+              c.idleTimer = 0;
+              c.bubbleText = needsCake
+                ? '☕🍰 コーヒーとケーキも追加で！'
+                : '☕ 食後のコーヒーくださいにゃ';
+              c.bubbleTimer = 999;
+              if (tblRt) {
+                tblRt.hasServedMeal = false;
+                tblRt.hasEventDish = false;
               }
+              this.emitSound('catMeow');
+              this.spawnEffect(c.x + 0.5, c.y - 0.3, '☕ 食後カフェ追加注文！', '#7a4822');
+              break;
             }
-            c.registerQueueSlot = qSlot;
-            const regPos = REGISTER_QUEUE_POSITIONS[qSlot];
-            c.state = 'walking_to_register';
-            c.bubbleText = 'おいしかった〜お会計♪';
-            c.bubbleTimer = 2.4;
-            c.path = findPath(this.map.solid, c, regPos);
+            this.sendCustomerToRegister(c);
+          }
+          break;
+        }
+
+        case 'cafe_enjoying': {
+          c.stateTimer -= dt;
+          if (c.stateTimer <= 0) {
+            this.sendCustomerToRegister(c);
           }
           break;
         }
@@ -2845,8 +3171,41 @@ export class GameEngine {
     return this.customers.find((c) => c.uid === rt.occupantUid);
   }
 
+  private sendCustomerToRegister(c: CustomerEntity): void {
+    const tblRt = this.tables.find((t) => t.tableId === c.tableId);
+    if (tblRt) {
+      tblRt.occupantUid = null;
+      tblRt.dirty = true;
+      tblRt.dirtySince = this.elapsedSec;
+      tblRt.hasServedMeal = false;
+      tblRt.hasEventDish = false;
+      tblRt.hasCafeCoffee = false;
+      tblRt.hasCafeCake = false;
+    }
+
+    const usedSlots = new Set(
+      this.customers
+        .filter((other) => other.registerQueueSlot >= 0)
+        .map((other) => other.registerQueueSlot)
+    );
+    let qSlot = 0;
+    for (let s = 0; s < REGISTER_QUEUE_POSITIONS.length; s++) {
+      if (!usedSlots.has(s)) {
+        qSlot = s;
+        break;
+      }
+    }
+    c.registerQueueSlot = qSlot;
+    const regPos = REGISTER_QUEUE_POSITIONS[qSlot];
+    c.state = 'walking_to_register';
+    c.bubbleText = c.cafeBonusYen > 0 ? 'カフェまで大満足〜お会計♪' : 'おいしかった〜お会計♪';
+    c.bubbleTimer = 2.4;
+    c.path = findPath(this.map.solid, c, regPos);
+  }
+
   public computeNearestInteractHint(p: PlayerEntity): InteractHint | null {
     if (this.activeRegisterSession?.operatorSlot === p.slot) return null;
+    if (this.fridgeRightPrompt?.slot === p.slot) return null;
     const candidates: Array<{ dist: number; priority: number; hint: InteractHint }> = [];
 
     const chefDist = Math.hypot(p.x - this.chef.x, p.y - this.chef.y);
@@ -2894,10 +3253,19 @@ export class GameEngine {
         shortLabel = p.carry.kind === 'tea' ? 'お茶出す' : 'お茶待ち';
         priority = p.carry.kind === 'tea' ? 9 : 2;
       } else if (cust && cust.state === 'waiting_order') {
-        actionText = `${tbl.badge} 注文を聞く（${cust.menuChoice}ランチ）`;
+        const orderLabel =
+          cust.menuChoice === 'EVENT' && this.activeSeasonalEvent
+            ? `${this.activeSeasonalEvent.icon}${this.activeSeasonalEvent.shortName}`
+            : `${cust.menuChoice}ランチ`;
+        actionText = `${tbl.badge} 注文を聞く（${orderLabel}）`;
         shortIcon = '✋';
         shortLabel = '注文';
         priority = 9;
+      } else if (cust && cust.state === 'waiting_food' && cust.menuChoice === 'EVENT' && p.carry.kind === 'event_dish') {
+        actionText = `${tbl.badge} ${p.carry.icon}${p.carry.label}を届ける！`;
+        shortIcon = p.carry.icon;
+        shortLabel = 'お届け';
+        priority = 10;
       } else if (cust && cust.state === 'waiting_food' && p.carry.kind === 'tray_ready') {
         actionText =
           p.carry.tableId === tbl.id
@@ -2906,6 +3274,28 @@ export class GameEngine {
         shortIcon = '🍱';
         shortLabel = '配膳';
         priority = p.carry.tableId === tbl.id ? 10 : 1;
+      } else if (cust && cust.state === 'waiting_cafe' && cust.cafeOrder) {
+        const ord = cust.cafeOrder;
+        const canServe =
+          p.carry.kind === 'cafe_set' ||
+          (p.carry.kind === 'coffee' && !ord.coffeeServed) ||
+          (p.carry.kind === 'cake' && ord.needsCake && !ord.cakeServed);
+        if (canServe) {
+          actionText = `${tbl.badge} 食後カフェを届ける☕`;
+          shortIcon = '☕';
+          shortLabel = 'お届け';
+          priority = 10;
+        } else {
+          actionText =
+            ord.needsCake && !ord.cakeServed && !ord.coffeeServed
+              ? `${tbl.badge} 食後カフェ待ち（☕＋🍰）`
+              : !ord.coffeeServed
+                ? `${tbl.badge} 食後コーヒー待ち☕`
+                : `${tbl.badge} 食後ケーキ待ち🍰`;
+          shortIcon = '☕';
+          shortLabel = 'カフェ';
+          priority = 3;
+        }
       } else if (rt.dirty && rt.occupantUid === null) {
         actionText =
           p.carry.kind === 'empty' ? `${tbl.badge} 食器を回収する` : `${tbl.badge} 要片付け`;
@@ -2966,20 +3356,75 @@ export class GameEngine {
           priority = 3;
         }
       } else if (st.type === 'fridge') {
-        if (p.carry.kind === 'empty') {
+        if (st.fridgeKind === 'event_cake') {
+          const ev = this.activeSeasonalEvent;
+          const hasEventOrder = this.customers.some(
+            (c) => c.menuChoice === 'EVENT' && c.state === 'waiting_food'
+          );
+          const hasCakeOrder = this.customers.some(
+            (c) => c.state === 'waiting_cafe' && c.cafeOrder?.needsCake && !c.cafeOrder.cakeServed
+          );
+          if (p.carry.kind === 'empty') {
+            if (ev && hasEventOrder && hasCakeOrder) {
+              actionText = `${ev.icon}季節メニュー／🍰ケーキを取り出す`;
+              shortIcon = '❄️';
+              shortLabel = '選ぶ';
+              priority = 9;
+            } else if (ev && (hasEventOrder || !hasCakeOrder)) {
+              actionText = `${ev.icon} ${ev.shortName}を取り出す`;
+              shortIcon = ev.icon;
+              shortLabel = '季節品';
+              priority = hasEventOrder ? 9 : 6;
+            } else {
+              actionText = '🍰 ケーキを取り出す';
+              shortIcon = '🍰';
+              shortLabel = 'ケーキ';
+              priority = hasCakeOrder ? 9 : 6;
+            }
+          } else if (p.carry.kind === 'coffee') {
+            actionText = '🍰 ケーキも一緒に持つ（☕＋🍰セット）';
+            shortIcon = '🍰';
+            shortLabel = 'セット';
+            priority = hasCakeOrder ? 9 : 6;
+          } else if (p.carry.kind === 'event_dish' || p.carry.kind === 'cake') {
+            actionText = '冷蔵庫へ戻す❄️';
+            shortIcon = '❄️';
+            shortLabel = '戻す';
+            priority = 3;
+          }
+        } else if (p.carry.kind === 'empty') {
           actionText =
             st.fridgeKind === 'salad'
               ? 'サラダを取り出す🥗'
-              : st.fridgeKind === 'kobachi'
-                ? '小鉢を取り出す🥢'
-                : '必要な副菜を取り出す';
+              : '小鉢を取り出す🥢';
           shortIcon = st.fridgeKind === 'kobachi' ? '🥢' : '🥗';
-          shortLabel =
-            st.fridgeKind === 'salad' ? 'サラダ' : st.fridgeKind === 'kobachi' ? '小鉢' : '副菜';
+          shortLabel = st.fridgeKind === 'salad' ? 'サラダ' : '小鉢';
           priority = 7;
         } else if (p.carry.kind === 'side') {
           actionText = '副菜を冷蔵庫に戻す';
           shortIcon = '❄️';
+          shortLabel = '戻す';
+          priority = 3;
+        }
+      } else if (st.type === 'coffee_station') {
+        if (p.carry.kind === 'empty') {
+          actionText = 'ハンドドリップでコーヒーを淹れる☕';
+          shortIcon = '☕';
+          shortLabel = 'コーヒー';
+          const needsCoffee = this.customers.some(
+            (c) => c.state === 'waiting_cafe' && c.cafeOrder && !c.cafeOrder.coffeeServed
+          );
+          priority = needsCoffee ? 9 : 6;
+          isHoldAction = true;
+        } else if (p.carry.kind === 'cake') {
+          actionText = 'コーヒーも淹れてセットにする☕🍰';
+          shortIcon = '☕';
+          shortLabel = 'セット';
+          priority = 9;
+          isHoldAction = true;
+        } else if (p.carry.kind === 'coffee') {
+          actionText = 'コーヒーを戻す';
+          shortIcon = '☕';
           shortLabel = '戻す';
           priority = 3;
         }
@@ -3416,12 +3861,11 @@ export class GameEngine {
     if (playSound) this.emitSound('footstep');
   }
 
-  private placeHangoutTeaOnTable(p: PlayerEntity, tableId: number): void {
+  private placeHangoutTeaOnTable(p: PlayerEntity, tableId: number, drinkKind: 'tea' | 'coffee' = 'tea'): void {
     const tbl = TABLES.find((t) => t.id === tableId);
     if (!tbl) return;
     const existingOnTable = this.hangoutTableTeas.filter((t) => t.tableId === tableId);
     if (existingOnTable.length >= 4) {
-      // Replace oldest teacup on this table cleanly so tabletop stays tidy
       const oldest = existingOnTable[0];
       const idx = this.hangoutTableTeas.findIndex((t) => t.id === oldest.id);
       if (idx >= 0) this.hangoutTableTeas.splice(idx, 1);
@@ -3443,13 +3887,19 @@ export class GameEngine {
       seatIndex: slotOrder,
       x: Number((cx + ox).toFixed(2)),
       y: Number((cz + oz).toFixed(2)),
+      kind: drinkKind,
     });
 
     p.carry = { kind: 'empty' };
-    this.setPlayerSpeech(p, 'お茶どうぞ〜🍵', 2.4);
+    this.setPlayerSpeech(p, drinkKind === 'coffee' ? '淹れたてコーヒーどうぞ〜☕' : 'お茶どうぞ〜🍵', 2.4);
     this.emitSound('teaPour');
     this.emitSound('get');
-    this.spawnEffect(cx + ox, cz + oz - 0.3, '🍵 ほっかほか〜', '#4d8a55');
+    this.spawnEffect(
+      cx + ox,
+      cz + oz - 0.3,
+      drinkKind === 'coffee' ? '☕ いい香り〜' : '🍵 ほっかほか〜',
+      drinkKind === 'coffee' ? '#7a4b25' : '#4d8a55'
+    );
   }
 
   private advanceMikanPeel(p: PlayerEntity): void {
@@ -3518,12 +3968,13 @@ export class GameEngine {
           target: { kind: 'self' },
         };
       }
-      const hasTea = this.hangoutTableTeas.some((t) => t.tableId === p.seated!.tableId);
-      if (hasTea) {
+      const tableDrink = this.hangoutTableTeas.find((t) => t.tableId === p.seated!.tableId);
+      if (tableDrink) {
+        const isCoffee = tableDrink.kind === 'coffee';
         return {
-          label: 'テーブルのお茶',
-          actionText: '🍵 お茶をひとくち飲む',
-          shortIcon: '🍵',
+          label: isCoffee ? 'テーブルのコーヒー' : 'テーブルのお茶',
+          actionText: isCoffee ? '☕ コーヒーをひとくち飲む' : '🍵 お茶をひとくち飲む',
+          shortIcon: isCoffee ? '☕' : '🍵',
           shortLabel: '飲む',
           x: p.x + 0.5,
           y: p.y - 0.3,
@@ -3562,11 +4013,44 @@ export class GameEngine {
       });
     }
 
-    // 2b. Tea Bookshelves
+    // 2b. Tea Bookshelves & Coffee Station
     for (const st of STATIONS) {
-      if (st.type !== 'tea_station') continue;
+      if (st.type !== 'tea_station' && st.type !== 'coffee_station') continue;
       const d = Math.min(...st.interactTiles.map((pt) => Math.hypot(p.x - pt.x, p.y - pt.y)));
       if (d > 1.45) continue;
+      if (st.type === 'coffee_station') {
+        if (p.carry.kind === 'empty') {
+          candidates.push({
+            dist: d,
+            priority: 9,
+            hint: {
+              label: 'コーヒー用具置き場',
+              actionText: '☕ ハンドドリップでコーヒーを淹れる',
+              shortIcon: '☕',
+              shortLabel: 'コーヒー',
+              x: st.x + st.w / 2,
+              y: st.y + st.h / 2,
+              target: { kind: 'station', stationId: st.id },
+              isHoldAction: true,
+            },
+          });
+        } else if (p.carry.kind === 'coffee') {
+          candidates.push({
+            dist: d,
+            priority: 5,
+            hint: {
+              label: 'コーヒー用具置き場',
+              actionText: '☕ マグカップを戻す',
+              shortIcon: '☕',
+              shortLabel: '戻す',
+              x: st.x + st.w / 2,
+              y: st.y + st.h / 2,
+              target: { kind: 'station', stationId: st.id },
+            },
+          });
+        }
+        continue;
+      }
       if (p.carry.kind === 'empty') {
         candidates.push({
           dist: d,
@@ -3624,14 +4108,15 @@ export class GameEngine {
     for (const tbl of TABLES) {
       const d = Math.min(...tbl.interactTiles.map((pt) => Math.hypot(p.x - pt.x, p.y - pt.y)));
       if (d > 1.35) continue;
-      if (p.carry.kind === 'tea') {
+      if (p.carry.kind === 'tea' || p.carry.kind === 'coffee') {
+        const isCoffee = p.carry.kind === 'coffee';
         candidates.push({
           dist: d,
           priority: 10,
           hint: {
             label: tbl.label,
-            actionText: `${tbl.badge} テーブルにお茶を置く🍵`,
-            shortIcon: '🍵',
+            actionText: isCoffee ? `${tbl.badge} テーブルにコーヒーを置く☕` : `${tbl.badge} テーブルにお茶を置く🍵`,
+            shortIcon: isCoffee ? '☕' : '🍵',
             shortLabel: '置く',
             x: tbl.x + tbl.w / 2,
             y: tbl.y - 0.3,
@@ -3682,14 +4167,15 @@ export class GameEngine {
           target: { kind: 'self' },
         },
       });
-    } else if (p.carry.kind === 'tea') {
+    } else if (p.carry.kind === 'tea' || p.carry.kind === 'coffee') {
+      const isCoffee = p.carry.kind === 'coffee';
       candidates.push({
         dist: 1.8,
         priority: 4,
         hint: {
-          label: '温かいお茶',
-          actionText: '🍵 ひとくち飲む',
-          shortIcon: '🍵',
+          label: isCoffee ? '淹れたてコーヒー' : '温かいお茶',
+          actionText: isCoffee ? '☕ ひとくち飲む' : '🍵 ひとくち飲む',
+          shortIcon: isCoffee ? '☕' : '🍵',
           shortLabel: '飲む',
           x: p.x + 0.5,
           y: p.y - 0.3,
@@ -3710,10 +4196,11 @@ export class GameEngine {
     if (target.kind === 'self') {
       if (p.carry.kind === 'mikan') {
         this.advanceMikanPeel(p);
-      } else if (p.carry.kind === 'tea') {
-        this.setPlayerSpeech(p, 'あたたかい〜💛', 2.4);
+      } else if (p.carry.kind === 'tea' || p.carry.kind === 'coffee') {
+        const isCoffee = p.carry.kind === 'coffee';
+        this.setPlayerSpeech(p, isCoffee ? 'ほろ苦くておいしい〜☕' : 'あたたかい〜💛', 2.4);
         this.emitSound('emotePurr');
-        this.spawnEffect(p.x + 0.5, p.y - 0.35, '💛 ほっこり〜', '#e08b3b');
+        this.spawnEffect(p.x + 0.5, p.y - 0.35, isCoffee ? '☕ ほっこり〜' : '💛 ほっこり〜', '#8c542b');
       } else if (p.seated) {
         this.standUpPlayer(p, true);
       }
@@ -3751,22 +4238,40 @@ export class GameEngine {
           p.carry = { kind: 'empty' };
           this.emitSound('orderPop');
         }
+      } else if (st?.type === 'coffee_station') {
+        if (p.carry.kind === 'empty') {
+          this.emitSound('teaPour');
+          p.busyAction = {
+            kind: 'brewing_coffee',
+            targetId: st.id,
+            progress: 0,
+            duration: 1.6,
+            x: st.x + 0.5,
+            y: st.y + 0.8,
+          };
+        } else if (p.carry.kind === 'coffee') {
+          p.carry = { kind: 'empty' };
+          this.emitSound('orderPop');
+        }
       }
       return;
     }
 
     if (target.kind === 'table') {
       if (p.seated && p.seated.tableId === target.tableId) {
-        // Sip tea placed on this table!
-        this.setPlayerSpeech(p, 'ほっと一息〜💛', 2.6);
+        const tableDrink = this.hangoutTableTeas.find((t) => t.tableId === target.tableId);
+        const isCoffee = tableDrink?.kind === 'coffee';
+        this.setPlayerSpeech(p, isCoffee ? 'ほろ苦くておいしい〜☕' : 'ほっと一息〜💛', 2.6);
         this.emitSound('emotePurr');
         this.emitSound('teaPour');
-        this.spawnEffect(p.x + 0.5, p.y - 0.35, '💛 ほっこり〜', '#e08b3b');
+        this.spawnEffect(p.x + 0.5, p.y - 0.35, isCoffee ? '☕ いい香り〜' : '💛 ほっこり〜', '#8c542b');
         return;
       }
 
       if (p.carry.kind === 'tea') {
-        this.placeHangoutTeaOnTable(p, target.tableId);
+        this.placeHangoutTeaOnTable(p, target.tableId, 'tea');
+      } else if (p.carry.kind === 'coffee') {
+        this.placeHangoutTeaOnTable(p, target.tableId, 'coffee');
       } else {
         this.sitPlayerAtTable(p, target.tableId);
       }
@@ -3814,10 +4319,10 @@ export class GameEngine {
       }
     }
 
-    // 3. Clicking Tea Bookshelf
+    // 3. Clicking Tea Bookshelf or Coffee Station
     for (const st of STATIONS) {
       if (
-        st.type === 'tea_station' &&
+        (st.type === 'tea_station' || st.type === 'coffee_station') &&
         worldX >= st.x - 0.2 &&
         worldX <= st.x + st.w + 0.2 &&
         worldY >= st.y - 0.2 &&

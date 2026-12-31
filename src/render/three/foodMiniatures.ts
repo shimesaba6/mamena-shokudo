@@ -181,6 +181,122 @@ export function createCleanDishesMesh(): THREE.Group {
   return g;
 }
 
+/** ハンドドリップの淹れたてホットコーヒーマグカップ */
+export function createCoffeeMugMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const mug = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.105, 0.095, 0.17, 14),
+    ceramicWhiteMat
+  );
+  mug.position.y = 0.085;
+  mug.castShadow = true;
+  g.add(mug);
+
+  const handle = new THREE.Mesh(
+    new THREE.TorusGeometry(0.055, 0.015, 6, 10),
+    ceramicWhiteMat
+  );
+  handle.position.set(0.11, 0.09, 0);
+  g.add(handle);
+
+  const coffee = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.092, 0.092, 0.02, 14),
+    new THREE.MeshStandardMaterial({ color: '#331a0d', roughness: 0.22 })
+  );
+  coffee.position.y = 0.16;
+  g.add(coffee);
+
+  const saucer = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.16, 0.12, 0.02, 14),
+    ceramicWhiteMat
+  );
+  saucer.position.y = 0.01;
+  g.add(saucer);
+  return g;
+}
+
+/** 苺のショートケーキ（食後カフェ＆右冷蔵庫） */
+export function createCakeSliceMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const plate = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.14, 0.025, 14),
+    ceramicWhiteMat
+  );
+  plate.position.y = 0.012;
+  plate.castShadow = true;
+  g.add(plate);
+
+  const spongeMat = new THREE.MeshStandardMaterial({ color: '#f7d894', roughness: 0.68 });
+  const creamMat = new THREE.MeshStandardMaterial({ color: '#fffcf5', roughness: 0.45 });
+  const berryMat = new THREE.MeshStandardMaterial({ color: '#e63946', roughness: 0.35 });
+
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.15), spongeMat);
+  base.position.y = 0.075;
+  base.castShadow = true;
+  const creamMid = new THREE.Mesh(new THREE.BoxGeometry(0.185, 0.03, 0.155), creamMat);
+  creamMid.position.y = 0.078;
+  const creamTop = new THREE.Mesh(new THREE.BoxGeometry(0.185, 0.035, 0.155), creamMat);
+  creamTop.position.y = 0.138;
+  const berry = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), berryMat);
+  berry.scale.set(0.95, 1.18, 0.95);
+  berry.position.y = 0.185;
+  g.add(base, creamMid, creamTop, berry);
+  return g;
+}
+
+/** コーヒー＆ケーキの食後カフェセットおぼん */
+export function createCafeSetMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const tray = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.035, 0.34), woodTrayMat);
+  tray.position.y = 0.018;
+  tray.castShadow = true;
+  g.add(tray);
+
+  const mug = createCoffeeMugMesh();
+  mug.position.set(-0.14, 0.035, 0);
+  mug.scale.setScalar(0.88);
+  const cake = createCakeSliceMesh();
+  cake.position.set(0.13, 0.035, 0);
+  cake.scale.setScalar(0.88);
+  g.add(mug, cake);
+  return g;
+}
+
+/** 季節限定イベントメニューの特製お椀／お皿ミニチュア */
+export function createEventDishMesh(color = '#d98a36'): THREE.Group {
+  const g = new THREE.Group();
+  const tray = new THREE.Mesh(
+    new THREE.BoxGeometry(0.52, 0.035, 0.44),
+    new THREE.MeshStandardMaterial({ color: '#7d2f24', roughness: 0.42 })
+  );
+  tray.position.y = 0.018;
+  tray.castShadow = true;
+  g.add(tray);
+
+  const bowl = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.12, 0.13, 14),
+    new THREE.MeshStandardMaterial({ color: '#382219', roughness: 0.35 })
+  );
+  bowl.position.y = 0.1;
+  bowl.castShadow = true;
+  g.add(bowl);
+
+  const filling = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.155, 0.155, 0.04, 14),
+    new THREE.MeshStandardMaterial({ color, roughness: 0.4 })
+  );
+  filling.position.y = 0.16;
+  g.add(filling);
+
+  const accent = new THREE.Mesh(
+    new THREE.SphereGeometry(0.045, 8, 8),
+    new THREE.MeshStandardMaterial({ color: '#ffd147', emissive: '#9e6800', emissiveIntensity: 0.25 })
+  );
+  accent.position.set(0.04, 0.195, -0.02);
+  g.add(accent);
+  return g;
+}
+
 /** 島みかん（皮むき段階 0→1→2 が3Dで分かるミニチュア） */
 export function createMikanCarryMesh(peelStage: 0 | 1 | 2): THREE.Group {
   const g = new THREE.Group();
@@ -393,6 +509,26 @@ export function buildCarryPropGroup(carry: PlayerCarryItem, menu: DailyMenu): TH
       const m = createMikanCarryMesh(carry.peelStage);
       m.scale.setScalar(1.3);
       return m;
+    }
+    case 'event_dish': {
+      const e = createEventDishMesh(carry.color);
+      e.scale.setScalar(1.18);
+      return e;
+    }
+    case 'coffee': {
+      const c = createCoffeeMugMesh();
+      c.scale.setScalar(1.38);
+      return c;
+    }
+    case 'cake': {
+      const k = createCakeSliceMesh();
+      k.scale.setScalar(1.35);
+      return k;
+    }
+    case 'cafe_set': {
+      const cs = createCafeSetMesh();
+      cs.scale.setScalar(1.08);
+      return cs;
     }
     case 'side': {
       if (carry.sideType === 'salad') {

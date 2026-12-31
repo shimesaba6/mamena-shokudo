@@ -340,15 +340,15 @@ export const STATIONS: StationDef[] = [
     ],
   },
   {
-    id: 'fridge_auto',
+    id: 'fridge_event_cake',
     type: 'fridge',
-    label: '業務用冷蔵庫③（副菜）',
-    subLabel: '副菜おまかせ',
+    label: '業務用冷蔵庫③（イベント・ケーキ）',
+    subLabel: 'イベント・ケーキ',
     x: 19,
     y: 5,
     w: 2,
     h: 1,
-    fridgeKind: 'auto',
+    fridgeKind: 'event_cake',
     interactTiles: [
       { x: 19, y: 6 },
       { x: 20, y: 6 },
@@ -520,6 +520,22 @@ export const STATIONS: StationDef[] = [
     interactTiles: [{ x: 19, y: 13 }],
   },
 
+  // Southwest kitchen Coffee Pour-Over Station (right next to Register, per 見取り図!)
+  {
+    id: 'coffee_station',
+    type: 'coffee_station',
+    label: 'コーヒー用具置き場',
+    subLabel: 'コーヒーを淹れる',
+    x: 13,
+    y: 18,
+    w: 1,
+    h: 2,
+    interactTiles: [
+      { x: 14, y: 18 },
+      { x: 14, y: 19 },
+    ],
+  },
+
   // Register Counter (South end of kitchen)
   {
     id: 'register',
@@ -551,9 +567,8 @@ export const DECOR_RECTS: DecorRect[] = [
   // East kitchen decorative commercial rice cookers (3 units, pure background decoration!)
   { x: 20, y: 8, w: 1, h: 3, kind: 'rice_cookers', label: '炊飯ジャー3台', solid: true },
 
-  // West kitchen lower cabinets
+  // West kitchen lower cabinet (coffee_gear at y=18..19 is now interactive coffee_station in STATIONS!)
   { x: 13, y: 16, w: 1, h: 2, kind: 'stainless_cabinet', label: 'ステンレス戸棚', solid: true },
-  { x: 13, y: 18, w: 1, h: 2, kind: 'coffee_gear', label: 'コーヒー用具', solid: true },
 
   // Outside register window: low bookshelf (Osakishimojima jam & cookies) + medium bookshelf
   { x: 14, y: 21, w: 4, h: 1, kind: 'jam_shelf', label: '島ジャム・クッキー棚', solid: true },

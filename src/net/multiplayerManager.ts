@@ -6,6 +6,7 @@ import type {
   DifficultyKey,
   EvaluationResult,
   PlayerSlot,
+  SeasonalEventMenu,
 } from '../types/game';
 import { buildRoomPeerId } from './passcode';
 import type {
@@ -26,8 +27,18 @@ export interface MultiplayerCallbacks {
     difficulty: DifficultyKey;
     members: LobbyMember[];
   }) => void;
-  onStartMenu: (menu: DailyMenu, difficulty: DifficultyKey, playerCount: number) => void;
-  onStartGame: (menu: DailyMenu, difficulty: DifficultyKey, playerCount: number) => void;
+  onStartMenu: (
+    menu: DailyMenu,
+    difficulty: DifficultyKey,
+    playerCount: number,
+    seasonalEvent: SeasonalEventMenu | null
+  ) => void;
+  onStartGame: (
+    menu: DailyMenu,
+    difficulty: DifficultyKey,
+    playerCount: number,
+    seasonalEvent: SeasonalEventMenu | null
+  ) => void;
   onStartHangout: (playerCount: number) => void;
   onWorldState: (state: NetWorldSnapshot) => void;
   onGameResult: (result: EvaluationResult) => void;
@@ -44,6 +55,7 @@ export interface MultiplayerCallbacks {
   onGuestBabanukiDraw: (slot: PlayerSlot, cardIndex: number) => void;
   onGuestBabanukiLeave: (slot: PlayerSlot) => void;
   onGuestStandUp: (slot: PlayerSlot) => void;
+  onGuestFridgePick: (slot: PlayerSlot, pick: 'event' | 'cake' | 'cancel') => void;
   onGuestDisconnected: (slot: PlayerSlot) => void;
   onHostDisconnected: () => void;
 }
@@ -262,6 +274,8 @@ export class MultiplayerManager {
             this.cb.onGuestBabanukiLeave(assigned!);
           } else if (msg.type === 'guest_stand_up') {
             this.cb.onGuestStandUp(assigned!);
+          } else if (msg.type === 'guest_fridge_pick') {
+            this.cb.onGuestFridgePick(assigned!, msg.pick);
           } else if (msg.type === 'guest_set_cat') {
             if (isPlayableCatId(msg.catId)) {
               this.slotCatIds[assigned!] = msg.catId;
@@ -412,13 +426,13 @@ export class MultiplayerManager {
         });
         break;
       case 'start_menu':
-        this.cb.onStartMenu(msg.menu, msg.difficulty, msg.playerCount);
+        this.cb.onStartMenu(msg.menu, msg.difficulty, msg.playerCount, msg.seasonalEvent ?? null);
         break;
       case 'start_game':
         this.lastSentIx = 0;
         this.lastSentIy = 0;
         this.lastInputSentAt = 0;
-        this.cb.onStartGame(msg.menu, msg.difficulty, msg.playerCount);
+        this.cb.onStartGame(msg.menu, msg.difficulty, msg.playerCount, msg.seasonalEvent ?? null);
         break;
       case 'start_hangout':
         this.lastSentIx = 0;
@@ -476,23 +490,33 @@ export class MultiplayerManager {
     });
   }
 
-  public broadcastStartMenu(menu: DailyMenu, difficulty: DifficultyKey): void {
+  public broadcastStartMenu(
+    menu: DailyMenu,
+    difficulty: DifficultyKey,
+    seasonalEvent: SeasonalEventMenu | null = null
+  ): void {
     if (this.role !== 'host') return;
     this.broadcastToGuests({
       type: 'start_menu',
       menu,
       difficulty,
       playerCount: this.getActiveSlots().length,
+      seasonalEvent,
     });
   }
 
-  public broadcastStartGame(menu: DailyMenu, difficulty: DifficultyKey): void {
+  public broadcastStartGame(
+    menu: DailyMenu,
+    difficulty: DifficultyKey,
+    seasonalEvent: SeasonalEventMenu | null = null
+  ): void {
     if (this.role !== 'host') return;
     this.broadcastToGuests({
       type: 'start_game',
       menu,
       difficulty,
       playerCount: this.getActiveSlots().length,
+      seasonalEvent,
     });
   }
 
@@ -611,6 +635,11 @@ export class MultiplayerManager {
   public sendGuestStandUp(): void {
     if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
     this.sendToConn(this.hostConn, { type: 'guest_stand_up' });
+  }
+
+  public sendGuestFridgePick(pick: 'event' | 'cake' | 'cancel'): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.sendToConn(this.hostConn, { type: 'guest_fridge_pick', pick });
   }
 
   public leaveRoom(): void {

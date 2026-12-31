@@ -11,7 +11,10 @@ import {
 } from './dioramaBuilder';
 import {
   buildCarryPropGroup,
+  createCakeSliceMesh,
+  createCoffeeMugMesh,
   createDirtyDishesMesh,
+  createEventDishMesh,
   createMikanPeelClusterMesh,
   createTeacupMesh,
   createTrayVisual,
@@ -96,6 +99,9 @@ export interface ProjectedOverlayData {
 interface TableMiniatures {
   teaCup: THREE.Group;
   mealTray: TrayVisualGroup;
+  eventDish: THREE.Group;
+  cafeCoffee: THREE.Group;
+  cafeCake: THREE.Group;
   dirtyStack: THREE.Group;
 }
 
@@ -246,12 +252,34 @@ export class ThreeGameRenderer {
       mealTray.root.visible = false;
       this.scene.add(mealTray.root);
 
+      const eventDish = createEventDishMesh('#d98a36');
+      eventDish.position.set(cx + 0.1, tableTopY, cz + 0.04);
+      eventDish.visible = false;
+      this.scene.add(eventDish);
+
+      const cafeCoffee = createCoffeeMugMesh();
+      cafeCoffee.position.set(cx - 0.14, tableTopY, cz + 0.08);
+      cafeCoffee.visible = false;
+      this.scene.add(cafeCoffee);
+
+      const cafeCake = createCakeSliceMesh();
+      cafeCake.position.set(cx + 0.22, tableTopY, cz + 0.06);
+      cafeCake.visible = false;
+      this.scene.add(cafeCake);
+
       const dirtyStack = createDirtyDishesMesh();
       dirtyStack.position.set(cx + 0.14, tableTopY, cz + 0.04);
       dirtyStack.visible = false;
       this.scene.add(dirtyStack);
 
-      this.tableMiniatures.set(tbl.id, { teaCup, mealTray, dirtyStack });
+      this.tableMiniatures.set(tbl.id, {
+        teaCup,
+        mealTray,
+        eventDish,
+        cafeCoffee,
+        cafeCake,
+        dirtyStack,
+      });
     }
 
     this.highlightRing = new THREE.Mesh(
@@ -630,7 +658,7 @@ export class ThreeGameRenderer {
         activeTeaIds.add(tea.id);
         let mesh = this.hangoutTeaMeshes.get(tea.id);
         if (!mesh) {
-          mesh = createTeacupMesh();
+          mesh = tea.kind === 'coffee' ? createCoffeeMugMesh() : createTeacupMesh();
           mesh.scale.setScalar(1.18);
           mesh.position.set(tea.x, 0.79, tea.y);
           this.scene.add(mesh);
@@ -863,9 +891,11 @@ export class ThreeGameRenderer {
           ? `side:${p.carry.sideType}`
           : p.carry.kind === 'mikan'
             ? `mikan:${p.carry.peelStage}`
-            : p.carry.kind === 'tray_ready'
-              ? `tray:${p.carry.tableId}:${p.carry.menuChoice}`
-              : p.carry.kind;
+            : p.carry.kind === 'event_dish'
+              ? `event:${p.carry.eventId}`
+              : p.carry.kind === 'tray_ready'
+                ? `tray:${p.carry.tableId}:${p.carry.menuChoice}`
+                : p.carry.kind;
       if (carryKey !== pv.lastCarryKey) {
         pv.lastCarryKey = carryKey;
         while (pv.stand.carryMount.children.length > 0) {
@@ -1036,7 +1066,11 @@ export class ThreeGameRenderer {
       mini.teaCup.visible = rt.hasTeaCup && !rt.dirty;
       mini.dirtyStack.visible = rt.dirty;
 
-      if (rt.hasServedMeal && !rt.dirty && rt.servedMenuChoice) {
+      if (rt.hasServedMeal && !rt.dirty && rt.servedMenuChoice === 'EVENT') {
+        mini.mealTray.root.visible = false;
+        mini.eventDish.visible = true;
+      } else if (rt.hasServedMeal && !rt.dirty && rt.servedMenuChoice) {
+        mini.eventDish.visible = false;
         mini.mealTray.root.visible = true;
         const lunch = rt.servedMenuChoice === 'A' ? snap.menu.lunchA : snap.menu.lunchB;
         mini.mealTray.saladGroup.visible = lunch.sideType === 'salad';
@@ -1051,7 +1085,10 @@ export class ThreeGameRenderer {
         mini.mealTray.glowRing.visible = false;
       } else {
         mini.mealTray.root.visible = false;
+        mini.eventDish.visible = false;
       }
+      mini.cafeCoffee.visible = Boolean(rt.hasCafeCoffee && !rt.dirty);
+      mini.cafeCake.visible = Boolean(rt.hasCafeCake && !rt.dirty);
     }
 
     const activeSlots = new Set<number>();
@@ -1364,6 +1401,19 @@ export class ThreeGameRenderer {
           }
         }
       }
+      for (const pl of snap.players) {
+        if (!pl.active || !pl.busyAction) continue;
+        const act = pl.busyAction;
+        const ap = this.projectWorld(act.x, 1.65, act.y);
+        if (!ap.inView) continue;
+        progressBars.push({
+          screenX: ap.sx,
+          screenY: ap.sy,
+          label: act.kind === 'brewing_coffee' ? '☕ ドリップ中…' : '🍵 準備中…',
+          progress: act.progress,
+          color: '#b8763e',
+        });
+      }
       for (const ef of snap.effects) {
         const ep = this.projectWorld(ef.x, 1.85 + (1 - ef.life / ef.maxLife) * 0.7, ef.y);
         if (ep.inView) {
@@ -1377,7 +1427,7 @@ export class ThreeGameRenderer {
           });
         }
       }
-      return { edgeMarkers: [], bubbles, progressBars: [], floatingTexts };
+      return { edgeMarkers: [], bubbles, progressBars, floatingTexts };
     }
 
     // 1. Customers
@@ -1407,15 +1457,22 @@ export class ThreeGameRenderer {
           { text: `${badge} 🍵お茶まち`, tone: 'tea' }
         );
       } else if (c.state === 'waiting_order' && c.menuChoice) {
+        const isEv = c.menuChoice === 'EVENT' && snap.activeSeasonalEvent;
+        const ev = snap.activeSeasonalEvent;
         addTarget(
           `cust-${c.uid}`,
           wx,
           1.75,
           wz,
-          { kind: 'tea_order', icon: '✋', badge: `${badge}${c.menuChoice}`, priority: 9 },
           {
-            text: `${badge} ✋${c.menuChoice}ランチ!`,
-            tone: c.menuChoice === 'A' ? 'orderA' : 'orderB',
+            kind: 'tea_order',
+            icon: isEv && ev ? ev.icon : '✋',
+            badge: isEv ? `${badge}限定` : `${badge}${c.menuChoice}`,
+            priority: 9,
+          },
+          {
+            text: isEv && ev ? `${badge} ${ev.icon}${ev.shortName}!` : `${badge} ✋${c.menuChoice}ランチ!`,
+            tone: isEv ? 'ready' : c.menuChoice === 'A' ? 'orderA' : 'orderB',
           }
         );
       } else if (c.state === 'sleeping') {
@@ -1437,19 +1494,58 @@ export class ThreeGameRenderer {
           { text: c.bubbleText ?? 'るんるん♪', tone: 'play' }
         );
       } else if (c.state === 'waiting_food' && c.menuChoice) {
-        const holdingTheirTray =
-          snap.player.carry.kind === 'tray_ready' && snap.player.carry.tableId === c.tableId;
+        const isEv = c.menuChoice === 'EVENT' && snap.activeSeasonalEvent;
+        const ev = snap.activeSeasonalEvent;
+        const holdingMatch = isEv
+          ? snap.player.carry.kind === 'event_dish'
+          : snap.player.carry.kind === 'tray_ready' && snap.player.carry.tableId === c.tableId;
         addTarget(
           `cust-${c.uid}`,
           wx,
           1.72,
           wz,
-          holdingTheirTray ? { kind: 'ready_food', icon: '🍽️', badge, priority: 10 } : null,
+          holdingMatch
+            ? { kind: 'ready_food', icon: isEv && ev ? ev.icon : '🍽️', badge, priority: 10 }
+            : null,
           {
-            text: holdingTheirTray ? `${badge} 🍽️お届け！` : `${badge} ⏳${c.menuChoice}まち`,
-            tone: holdingTheirTray ? 'ready' : 'wait',
+            text: holdingMatch
+              ? `${badge} ${isEv && ev ? ev.icon : '🍽️'}お届け！`
+              : isEv && ev
+                ? `${badge} ${ev.icon}右冷蔵庫へ`
+                : `${badge} ⏳${c.menuChoice}まち`,
+            tone: holdingMatch ? 'ready' : 'wait',
           }
         );
+      } else if (c.state === 'waiting_cafe' && c.cafeOrder) {
+        const ord = c.cafeOrder;
+        const icons = `${!ord.coffeeServed ? '☕' : ''}${ord.needsCake && !ord.cakeServed ? '🍰' : ''}`;
+        const holdingMatch =
+          snap.player.carry.kind === 'cafe_set' ||
+          (snap.player.carry.kind === 'coffee' && !ord.coffeeServed) ||
+          (snap.player.carry.kind === 'cake' && ord.needsCake && !ord.cakeServed);
+        addTarget(
+          `cust-cafe-${c.uid}`,
+          wx,
+          1.78,
+          wz,
+          {
+            kind: holdingMatch ? 'ready_food' : 'tea_order',
+            icon: '☕',
+            badge: `${badge}${icons}`,
+            priority: holdingMatch ? 10 : 9,
+          },
+          {
+            text: holdingMatch
+              ? `${badge} ${icons}お届け！`
+              : `${badge} ${ord.needsCake ? '☕🍰食後カフェ!' : '☕食後コーヒー!'}`,
+            tone: holdingMatch ? 'ready' : 'chef',
+          }
+        );
+      } else if (c.state === 'cafe_enjoying') {
+        addTarget(`cust-${c.uid}`, wx, 1.72, wz, null, {
+          text: c.bubbleText ?? '☕ ほっこりカフェ中♪',
+          tone: 'eat',
+        });
       } else if (c.state === 'eating') {
         addTarget(`cust-${c.uid}`, wx, 1.72, wz, null, {
           text: c.bubbleText ?? '😋 もぐもぐ♪',
@@ -1595,13 +1691,20 @@ export class ThreeGameRenderer {
             ? '🫧 食器洗い中…'
             : act.kind === 'pouring_tea'
               ? '🍵 お茶を注ぎ中…'
-              : '🍲 スープよそい中…';
+              : act.kind === 'brewing_coffee'
+                ? '☕ ドリップ中…'
+                : '🍲 スープよそい中…';
       progressBars.push({
         screenX: ap.sx,
         screenY: ap.sy,
         label,
         progress: act.progress,
-        color: act.kind === 'washing' ? '#49b4e3' : '#f0b835',
+        color:
+          act.kind === 'washing'
+            ? '#49b4e3'
+            : act.kind === 'brewing_coffee'
+              ? '#9c5c2e'
+              : '#f0b835',
       });
     }
 

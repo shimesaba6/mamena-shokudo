@@ -20,11 +20,13 @@ import {
   type DailyMenu,
   type DifficultyKey,
   type EvaluationResult,
+  type FridgeRightPrompt,
   type GameMode,
   type LunchSet,
   type PlayerCarryItem,
   type PlayerSlot,
   type ScreenId,
+  type SeasonalEventMenu,
   type StaffAwardItem,
 } from '../types/game';
 
@@ -41,10 +43,11 @@ interface TicketDom {
 }
 
 interface TicketViewModel {
-  tableId: number;
+  key: string;
   cardClass: string;
   badge: string;
-  choice: 'A' | 'B';
+  choice: 'A' | 'B' | 'EVENT' | 'CAFE';
+  choiceText: string;
   tagText: string;
   tagClass: string;
   sideText: string;
@@ -61,8 +64,9 @@ interface TicketViewModel {
 export class UIController {
   private screens: Record<ScreenId, HTMLElement>;
   private toastTimer: number | null = null;
-  private ticketDomMap = new Map<number, TicketDom>();
+  private ticketDomMap = new Map<string, TicketDom>();
   private lastRegRenderKey = '';
+  private lastFridgePromptKey = '';
   private lastBroadcastKey = '';
   private lastMakanaiStateKey = '';
   private onLobbySelfCardClick?: () => void;
@@ -655,7 +659,11 @@ export class UIController {
     }
   }
 
-  public updateMenuBoard(menu: DailyMenu, difficultyKey: DifficultyKey): void {
+  public updateMenuBoard(
+    menu: DailyMenu,
+    difficultyKey: DifficultyKey,
+    seasonalEvent: SeasonalEventMenu | null = null
+  ): void {
     const diff = DIFFICULTIES[difficultyKey];
     const setText = (id: string, txt: string) => {
       const el = document.getElementById(id);
@@ -668,6 +676,20 @@ export class UIController {
 
     setText('menu-business-hours', BUSINESS_HOURS_LABEL);
     setText('menu-diff-badge', `難易度：${diff.label}（${diff.subtitle}）`);
+
+    const seasonalStrip = document.getElementById('menu-seasonal-strip');
+    if (seasonalStrip) {
+      if (seasonalEvent) {
+        seasonalStrip.classList.remove('hidden');
+        setText('menu-seasonal-icon', seasonalEvent.icon);
+        setText(
+          'menu-seasonal-text',
+          `✨ 本日の季節メニュー（${seasonalEvent.seasonTag}）：${seasonalEvent.name} ※一番右の冷蔵庫から直接提供OK！`
+        );
+      } else {
+        seasonalStrip.classList.add('hidden');
+      }
+    }
 
     const applyTray = (prefix: 'a' | 'b', lunch: LunchSet) => {
       setText(`menu-${prefix}-main`, lunch.mainName);
@@ -792,18 +814,23 @@ export class UIController {
     const ticketsEl = document.getElementById('hud-tickets');
     if (ticketsEl) {
       const models: TicketViewModel[] = [];
-      const seenTables = new Set<number>();
+      const seenKeys = new Set<string>();
+      const seenLunchTables = new Set<number>();
 
       // 2a. Order memos in player's pocket waiting to tell Chef
       for (const memo of snapshot.player.memos) {
-        seenTables.add(memo.tableId);
+        if (memo.menuChoice === 'EVENT') continue;
+        const key = `lunch-${memo.tableId}`;
+        seenKeys.add(key);
+        seenLunchTables.add(memo.tableId);
         const badge = TABLES.find((t) => t.id === memo.tableId)?.badge ?? String(memo.tableId);
         const lunch = memo.menuChoice === 'A' ? snapshot.menu.lunchA : snapshot.menu.lunchB;
         models.push({
-          tableId: memo.tableId,
+          key,
           cardClass: 'order-ticket ticket-memo',
           badge,
           choice: memo.menuChoice,
+          choiceText: memo.menuChoice,
           tagText: '📝 料理長へ',
           tagClass: 'ot-tag',
           sideText: lunch.sideType === 'salad' ? '🥗' : '🥢',
@@ -820,7 +847,9 @@ export class UIController {
 
       // 2b. Trays on stainless prep counters
       for (const tray of snapshot.trays) {
-        seenTables.add(tray.tableId);
+        const key = `lunch-${tray.tableId}`;
+        seenKeys.add(key);
+        seenLunchTables.add(tray.tableId);
         const badge = TABLES.find((t) => t.id === tray.tableId)?.badge ?? String(tray.tableId);
         const chefOrd = snapshot.chefOrders.find((o) => o.tableId === tray.tableId);
         const sideDone = tray.sideState === 'salad_dressed' || tray.sideState === 'kobachi_done';
@@ -850,10 +879,11 @@ export class UIController {
                 : '🥢';
 
         models.push({
-          tableId: tray.tableId,
+          key,
           cardClass: complete ? 'order-ticket ticket-ready' : 'order-ticket',
           badge,
-          choice: tray.menuChoice,
+          choice: tray.menuChoice === 'B' ? 'B' : 'A',
+          choiceText: tray.menuChoice === 'B' ? 'B' : 'A',
           tagText: complete ? '✨配膳OK' : '準備中',
           tagClass: complete ? 'ot-tag ready' : 'ot-tag prep',
           sideText,
@@ -870,8 +900,10 @@ export class UIController {
 
       // 2c. Orders relayed to Chef whose tray is not yet set on the prep counter
       for (const ord of snapshot.chefOrders) {
-        if (ord.status === 'plated' || seenTables.has(ord.tableId)) continue;
-        seenTables.add(ord.tableId);
+        if (ord.status === 'plated' || seenLunchTables.has(ord.tableId)) continue;
+        const key = `lunch-${ord.tableId}`;
+        seenKeys.add(key);
+        seenLunchTables.add(ord.tableId);
         const badge = TABLES.find((t) => t.id === ord.tableId)?.badge ?? String(ord.tableId);
         const lunch = ord.menuChoice === 'A' ? snapshot.menu.lunchA : snapshot.menu.lunchB;
         const cookPct =
@@ -881,10 +913,11 @@ export class UIController {
               ? Math.round(ord.cookProgress * 100)
               : 0;
         models.push({
-          tableId: ord.tableId,
+          key,
           cardClass: 'order-ticket ticket-need-tray',
           badge,
-          choice: ord.menuChoice,
+          choice: ord.menuChoice === 'B' ? 'B' : 'A',
+          choiceText: ord.menuChoice === 'B' ? 'B' : 'A',
           tagText: '🪵おぼん未',
           tagClass: 'ot-tag',
           sideText: lunch.sideType === 'salad' ? '🥗' : '🥢',
@@ -899,20 +932,73 @@ export class UIController {
         });
       }
 
+      // 2d. Seasonal Event Menu orders & 2e. Post-Meal Cafe orders
+      const ev = snapshot.activeSeasonalEvent;
+      for (const cust of snapshot.customers) {
+        if (cust.menuChoice === 'EVENT' && cust.state === 'waiting_food' && ev) {
+          const key = `event-${cust.tableId}`;
+          seenKeys.add(key);
+          const badge = TABLES.find((t) => t.id === cust.tableId)?.badge ?? String(cust.tableId);
+          models.push({
+            key,
+            cardClass: 'order-ticket ticket-event',
+            badge,
+            choice: 'EVENT',
+            choiceText: ev.icon,
+            tagText: '✨季節限定',
+            tagClass: 'ot-tag event',
+            sideText: ev.shortName,
+            sideClass: 'ot-ic warn',
+            soupText: '❄️右冷蔵',
+            soupClass: 'ot-ic ok',
+            mainText: '',
+            mainClass: 'ot-ic hidden',
+            showCookBar: false,
+            cookPct: 0,
+            cookDone: false,
+          });
+        }
+
+        if (cust.state === 'waiting_cafe' && cust.cafeOrder) {
+          const ord = cust.cafeOrder;
+          const key = `cafe-${cust.tableId}`;
+          seenKeys.add(key);
+          const badge = TABLES.find((t) => t.id === cust.tableId)?.badge ?? String(cust.tableId);
+          models.push({
+            key,
+            cardClass: 'order-ticket ticket-cafe',
+            badge,
+            choice: 'CAFE',
+            choiceText: '☕',
+            tagText: '食後カフェ',
+            tagClass: 'ot-tag cafe',
+            sideText: ord.coffeeServed ? '☕✓' : '☕',
+            sideClass: ord.coffeeServed ? 'ot-ic ok' : 'ot-ic warn',
+            soupText: ord.needsCake ? (ord.cakeServed ? '🍰✓' : '🍰') : '',
+            soupClass: ord.needsCake ? (ord.cakeServed ? 'ot-ic ok' : 'ot-ic warn') : 'ot-ic hidden',
+            mainText: '',
+            mainClass: 'ot-ic hidden',
+            showCookBar: false,
+            cookPct: 0,
+            cookDone: false,
+          });
+        }
+      }
+
       // Remove completed / obsolete tickets only
-      for (const [tid, dom] of this.ticketDomMap.entries()) {
-        if (!seenTables.has(tid)) {
+      for (const [k, dom] of this.ticketDomMap.entries()) {
+        if (!seenKeys.has(k)) {
           dom.root.remove();
-          this.ticketDomMap.delete(tid);
+          this.ticketDomMap.delete(k);
         }
       }
 
       // Create new tickets once and diff-patch existing DOM nodes silently in-place!
       for (const m of models) {
-        let dom = this.ticketDomMap.get(m.tableId);
+        let dom = this.ticketDomMap.get(m.key);
         if (!dom) {
           dom = this.createTicketDom();
-          this.ticketDomMap.set(m.tableId, dom);
+          this.ticketDomMap.set(m.key, dom);
           ticketsEl.appendChild(dom.root);
         }
 
@@ -921,7 +1007,7 @@ export class UIController {
 
         const choiceCls = `ot-choice choice-${m.choice.toLowerCase()}`;
         if (dom.choiceEl.className !== choiceCls) dom.choiceEl.className = choiceCls;
-        if (dom.choiceEl.textContent !== m.choice) dom.choiceEl.textContent = m.choice;
+        if (dom.choiceEl.textContent !== m.choiceText) dom.choiceEl.textContent = m.choiceText;
 
         if (dom.tagEl.className !== m.tagClass) dom.tagEl.className = m.tagClass;
         if (dom.tagEl.textContent !== m.tagText) dom.tagEl.textContent = m.tagText;
@@ -1069,6 +1155,27 @@ export class UIController {
       dom.root.remove();
     }
     this.ticketDomMap.clear();
+  }
+
+  /** 一番右の冷蔵庫（イベントメニュー＆ケーキ同時注文時のみ表示する軽量2択ピッカー） */
+  public updateFridgeRightPicker(
+    prompt: FridgeRightPrompt | null,
+    localSlot: PlayerSlot
+  ): void {
+    const el = document.getElementById('fridge-right-picker');
+    if (!el) return;
+    const isMine = Boolean(prompt && prompt.slot === localSlot);
+    const key = isMine && prompt ? `${prompt.slot}|${prompt.eventMenu.id}` : '';
+    if (key === this.lastFridgePromptKey) return;
+    this.lastFridgePromptKey = key;
+
+    el.classList.toggle('hidden', !isMine);
+    if (isMine && prompt) {
+      const evBtn = document.getElementById('btn-fridge-pick-event');
+      if (evBtn) {
+        evBtn.textContent = `${prompt.eventMenu.icon} ${prompt.eventMenu.shortName}`;
+      }
+    }
   }
 
   /**
@@ -1385,6 +1492,14 @@ function formatCarry(carry: PlayerCarryItem): { icon: string; label: string } {
       const badge = TABLES.find((t) => t.id === carry.tableId)?.badge ?? carry.tableId;
       return { icon: '🍱', label: `${badge}番席のおぼん（${carry.menuChoice}）` };
     }
+    case 'event_dish':
+      return { icon: carry.icon, label: `${carry.label}（季節限定）` };
+    case 'coffee':
+      return { icon: '☕', label: '淹れたてコーヒー' };
+    case 'cake':
+      return { icon: '🍰', label: '手作りケーキ' };
+    case 'cafe_set':
+      return { icon: '☕🍰', label: 'コーヒー＆ケーキセット' };
     case 'dirty_dishes':
       return { icon: '🍽️', label: '食べ終わった食器（洗い場へ）' };
     case 'clean_dishes':

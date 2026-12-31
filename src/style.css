@@ -3545,7 +3545,7 @@ body.virtual-landscape-body {
   user-select: none;
 }
 
-/* ===== 2. Island PA Broadcast Ticker (Non-blocking Top-Center Translucent Ribbon) ===== */
+/* ===== 2. Island PA Broadcast Ticker (Non-blocking Top-Center, Full Multi-line Readable, ZERO Ellipsis Clipping!) ===== */
 .island-broadcast-bar {
   position: absolute;
   top: calc(10px + var(--safe-top));
@@ -3554,17 +3554,19 @@ body.virtual-landscape-body {
   z-index: 13;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  max-width: min(470px, 44vw);
-  background: rgba(48, 35, 24, 0.8);
+  justify-content: center;
+  gap: 8px;
+  width: max-content;
+  max-width: min(560px, 52vw);
+  background: rgba(48, 35, 24, 0.86);
   backdrop-filter: blur(5px);
-  border: 1.5px solid rgba(255, 226, 166, 0.58);
-  border-radius: 999px;
-  padding: 6px 14px;
+  border: 1.5px solid rgba(255, 226, 166, 0.65);
+  border-radius: 18px;
+  padding: 6px 15px;
   color: #fff7e2;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
-  box-shadow: 0 6px 18px rgba(24, 14, 7, 0.25);
+  box-shadow: 0 6px 18px rgba(24, 14, 7, 0.28);
   pointer-events: none;
   user-select: none;
   animation: broadcastSlideIn 0.35s ease;
@@ -3580,10 +3582,11 @@ body.virtual-landscape-body {
 }
 
 .ib-text {
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.35;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 @keyframes broadcastSlideIn {
@@ -3794,10 +3797,11 @@ body.virtual-landscape-body {
     padding: 1px 7px;
   }
   .island-broadcast-bar {
-    top: calc(74px + var(--safe-top));
-    max-width: min(390px, 56vw);
-    padding: 4px 11px;
-    font-size: 11px;
+    top: calc(70px + var(--safe-top));
+    max-width: min(500px, 68vw);
+    padding: 5px 12px;
+    font-size: 10.5px;
+    border-radius: 14px;
   }
   #canvas-stage.has-touch-ui .emote-bar {
     bottom: calc(106px + var(--safe-bottom));
@@ -3832,10 +3836,11 @@ body.virtual-landscape-body {
 }
 
 #app.virtual-landscape .island-broadcast-bar {
-  top: 74px;
-  max-width: min(390px, 56vw);
-  padding: 4px 11px;
-  font-size: 11px;
+  top: 70px;
+  max-width: min(500px, 68%);
+  padding: 5px 12px;
+  font-size: 10.5px;
+  border-radius: 14px;
 }
 #app.virtual-landscape #canvas-stage.has-touch-ui .emote-bar {
   bottom: 106px;
@@ -5114,4 +5119,127 @@ body.virtual-landscape-body {
 #app.virtual-landscape .baba-hand-card canvas {
   width: 34px;
   height: 34px;
+}
+
+/* =====================================================================
+   Phase 3: Seasonal Event Menu Strip, Cafe/Event Tickets & Right Fridge Picker
+   ===================================================================== */
+.chalk-seasonal-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: linear-gradient(90deg, rgba(242, 184, 75, 0.24), rgba(235, 118, 128, 0.24));
+  border: 1.5px solid rgba(255, 224, 145, 0.65);
+  border-radius: 10px;
+  padding: 5px 12px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff6d9;
+}
+
+.chalk-seasonal-strip.hidden {
+  display: none;
+}
+
+.cs-icon {
+  font-size: 15px;
+}
+
+.ot-choice.choice-event {
+  background: #d95d4c;
+  color: #fff;
+}
+
+.ot-choice.choice-cafe {
+  background: #7c4d28;
+  color: #fff;
+}
+
+.order-ticket.ticket-event {
+  border-color: #e67e51;
+  background: rgba(255, 246, 236, 0.96);
+}
+
+.order-ticket.ticket-cafe {
+  border-color: #966033;
+  background: rgba(252, 245, 235, 0.96);
+}
+
+.ot-tag.event {
+  background: #fde2d8;
+  color: #a6371e;
+}
+
+.ot-tag.cafe {
+  background: #efe0ce;
+  color: #633918;
+}
+
+.ot-ic.hidden {
+  display: none;
+}
+
+/* Compact 2-choice Right Fridge Picker (appears ONLY when both event & cake are ordered at once!) */
+.fridge-right-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(255, 250, 238, 0.97);
+  border: 2.5px solid #c98642;
+  border-radius: 999px;
+  padding: 5px 10px;
+  box-shadow: 0 8px 22px rgba(42, 24, 12, 0.3);
+  pointer-events: auto;
+  margin-bottom: 4px;
+}
+
+.fridge-right-picker.hidden {
+  display: none;
+}
+
+.frp-label {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--wood-dark);
+}
+
+.frp-btn {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+.frp-btn-event {
+  background: linear-gradient(180deg, #e07243 0%, #bf4e22 100%);
+}
+
+.frp-btn-cake {
+  background: linear-gradient(180deg, #d96b8c 0%, #b54869 100%);
+}
+
+.frp-close {
+  background: #efe2cd;
+  color: var(--wood-dark);
+  border: none;
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+@media (max-height: 500px) {
+  .chalk-seasonal-strip {
+    padding: 3px 10px;
+    margin-bottom: 5px;
+    font-size: 10.5px;
+  }
 }

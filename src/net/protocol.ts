@@ -4,6 +4,7 @@ import type {
   ActiveBroadcastState,
   ActiveRegisterSession,
   BusyAction,
+  CafeOrderState,
   CatEmoteKind,
   ChefOrder,
   ChefState,
@@ -12,6 +13,7 @@ import type {
   DifficultyKey,
   EvaluationResult,
   FloatingEffect,
+  FridgeRightPrompt,
   GameMode,
   GamePhase,
   HangoutRuntimeState,
@@ -24,6 +26,7 @@ import type {
   PlayerCarryItem,
   PlayerEmoteState,
   PlayerSlot,
+  SeasonalEventMenu,
   TableRuntime,
 } from '../types/game';
 
@@ -80,6 +83,7 @@ export interface NetCustomerState {
   isWalking: boolean;
   isLocalResident: boolean;
   registerLineId: number;
+  cafeOrder?: CafeOrderState | null;
 }
 
 export interface NetChefState {
@@ -112,6 +116,8 @@ export interface NetWorldSnapshot {
   neighborVisitor: NetNeighborState | null;
   placedGifts: PlacedGift[];
   activeBroadcast: ActiveBroadcastState | null;
+  activeSeasonalEvent?: SeasonalEventMenu | null;
+  fridgeRightPrompt?: FridgeRightPrompt | null;
   hangout?: HangoutRuntimeState | null;
   resultData?: EvaluationResult | null;
   players: NetPlayerState[];
@@ -130,8 +136,8 @@ export type HostToGuestMsg =
   | { type: 'welcome'; assignedSlot: PlayerSlot; passcode: string[]; difficulty: DifficultyKey; members: LobbyMember[] }
   | { type: 'room_full' }
   | { type: 'lobby_state'; passcode: string[]; difficulty: DifficultyKey; members: LobbyMember[] }
-  | { type: 'start_menu'; menu: DailyMenu; difficulty: DifficultyKey; playerCount: number }
-  | { type: 'start_game'; menu: DailyMenu; difficulty: DifficultyKey; playerCount: number }
+  | { type: 'start_menu'; menu: DailyMenu; difficulty: DifficultyKey; playerCount: number; seasonalEvent?: SeasonalEventMenu | null }
+  | { type: 'start_game'; menu: DailyMenu; difficulty: DifficultyKey; playerCount: number; seasonalEvent?: SeasonalEventMenu | null }
   | { type: 'start_hangout'; playerCount: number }
   | { type: 'world_state'; state: NetWorldSnapshot }
   | { type: 'game_result'; result: EvaluationResult }
@@ -152,5 +158,6 @@ export type GuestToHostMsg =
   | { type: 'guest_babanuki_draw'; cardIndex: number }
   | { type: 'guest_babanuki_leave' }
   | { type: 'guest_stand_up' }
+  | { type: 'guest_fridge_pick'; pick: 'event' | 'cake' | 'cancel' }
   | { type: 'guest_ping' }
   | { type: 'guest_bye' };

@@ -20,6 +20,14 @@ import {
   createWoodFloorTexture,
 } from './textures';
 import { buildMamenaExterior } from './exteriorBuilder';
+import {
+  buildCoffeeStationMesh,
+  buildPamphletShelfDecor,
+  buildRegisterWindowDecor,
+  buildRetroTileSinkAndHeater,
+  buildRichJamAndCookieShelf,
+  buildTable5KubiDioramaTable,
+} from './interiorDetails';
 
 /**
  * 3D古民家ジオラマビルダー（reference/見取り図.jpg & 内装写真4枚 忠実再現）
@@ -315,41 +323,54 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
     const legMat = new THREE.MeshStandardMaterial({ color: '#59361e', roughness: 0.78 });
 
     const tableH = 0.74;
-    let topMesh: THREE.Mesh;
 
-    if (tbl.shape === 'round') {
-      const r = tbl.w * 0.48;
-      topMesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.96, 0.1, 24), topMat);
-      topMesh.position.set(cx, tableH, cz);
-      // Central pedestal leg
-      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, tableH - 0.04, 12), legMat);
-      ped.position.set(cx, (tableH - 0.04) / 2, cz);
-      ped.castShadow = true;
-      tblGroup.add(ped);
-    } else {
-      topMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(tbl.w - 0.12, 0.1, tbl.h - 0.12),
-        topMat
+    if (tbl.id === 5) {
+      // Table ⑤: Iconic Glass Tabletop + Kubi District Topographic Miniature Diorama (Photo 2!)
+      const { group: t5Group, highlightMeshes } = buildTable5KubiDioramaTable(
+        cx,
+        cz,
+        tbl.w,
+        tbl.h,
+        tableH
       );
-      topMesh.position.set(cx, tableH, cz);
+      tblGroup.add(t5Group);
+      tableHighlightMeshes.set(tbl.id, highlightMeshes);
+    } else {
+      let topMesh: THREE.Mesh;
 
-      // 4 sturdy wooden legs
-      const lxOff = (tbl.w - 0.34) / 2;
-      const lzOff = (tbl.h - 0.34) / 2;
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, tableH - 0.04, 0.11), legMat);
-          leg.position.set(cx + sx * lxOff, (tableH - 0.04) / 2, cz + sz * lzOff);
-          leg.castShadow = true;
-          tblGroup.add(leg);
+      if (tbl.shape === 'round') {
+        const r = tbl.w * 0.48;
+        topMesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.96, 0.1, 24), topMat);
+        topMesh.position.set(cx, tableH, cz);
+        // Central pedestal leg
+        const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, tableH - 0.04, 12), legMat);
+        ped.position.set(cx, (tableH - 0.04) / 2, cz);
+        ped.castShadow = true;
+        tblGroup.add(ped);
+      } else {
+        topMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(tbl.w - 0.12, 0.1, tbl.h - 0.12),
+          topMat
+        );
+        topMesh.position.set(cx, tableH, cz);
+
+        // 4 sturdy wooden legs
+        const lxOff = (tbl.w - 0.34) / 2;
+        const lzOff = (tbl.h - 0.34) / 2;
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, tableH - 0.04, 0.11), legMat);
+            leg.position.set(cx + sx * lxOff, (tableH - 0.04) / 2, cz + sz * lzOff);
+            leg.castShadow = true;
+            tblGroup.add(leg);
+          }
         }
       }
+      topMesh.castShadow = true;
+      topMesh.receiveShadow = true;
+      tblGroup.add(topMesh);
+      tableHighlightMeshes.set(tbl.id, [topMesh]);
     }
-    topMesh.castShadow = true;
-    topMesh.receiveShadow = true;
-    tblGroup.add(topMesh);
-
-    tableHighlightMeshes.set(tbl.id, [topMesh]);
 
     // Antique wooden chairs around the table
     for (const seat of tbl.seats) {
@@ -459,25 +480,39 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
           root.add(handle);
         }
 
-        // Color-coded label plate on front (サラダ / 小鉢 / 副菜)
+        // Color-coded label plate on front (サラダ / 小鉢 / イベント・ケーキ)
         const colorBg =
           st.fridgeKind === 'salad'
             ? '#e8f7e4'
             : st.fridgeKind === 'kobachi'
               ? '#fdf1df'
-              : '#e5f3fa';
+              : '#fff0f3';
         const colorFg =
           st.fridgeKind === 'salad'
             ? '#2e6b27'
             : st.fridgeKind === 'kobachi'
               ? '#854d1a'
-              : '#225e7a';
+              : '#a63356';
         const plate = new THREE.Mesh(
-          new THREE.PlaneGeometry(1.15, 0.34),
+          new THREE.PlaneGeometry(1.42, 0.36),
           new THREE.MeshBasicMaterial({ map: createSignTexture(st.subLabel ?? '冷蔵', colorBg, colorFg) })
         );
         plate.position.set(cx, 1.38, st.y + st.h - 0.03);
         root.add(plate);
+        break;
+      }
+
+      case 'coffee_station': {
+        const coffeeMeshes = buildCoffeeStationMesh(
+          root,
+          st.x,
+          st.y,
+          st.w,
+          st.h,
+          stainlessMat,
+          warmWoodMat
+        );
+        meshes.push(...coffeeMeshes);
         break;
       }
 
@@ -813,29 +848,9 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
       }
 
       case 'jam_shelf': {
-        // Low shelf outside the register window with Osakishimojima lemon jam & cookies!
-        const shelf = new THREE.Mesh(new THREE.BoxGeometry(d.w - 0.1, 0.64, d.h - 0.1), warmWoodMat);
-        shelf.position.set(cx, 0.32, cz);
-        shelf.castShadow = true;
-        shelf.receiveShadow = true;
-        root.add(shelf);
-
-        const jarColors = ['#f5cc42', '#f28f3b', '#e65b4c', '#f7de6f', '#c9935b', '#7ebd6a'];
-        for (let i = 0; i < 6; i++) {
-          const jar = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.12, 0.13, 0.22, 10),
-            new THREE.MeshStandardMaterial({ color: jarColors[i], roughness: 0.3 })
-          );
-          jar.position.set(d.x + 0.42 + i * 0.62, 0.75, cz);
-          jar.castShadow = true;
-          root.add(jar);
-          const lid = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.125, 0.125, 0.04, 10),
-            whiteFrameMat
-          );
-          lid.position.set(jar.position.x, 0.87, cz);
-          root.add(lid);
-        }
+        // Real-store low wooden shelf outside register window with citrus jam jars, cookie tray, POPs & pamphlets (Photo 4!)
+        buildRichJamAndCookieShelf(root, d.x, d.y, d.w, d.h, warmWoodMat, darkTimberMat);
+        buildRegisterWindowDecor(root);
         break;
       }
 
@@ -847,6 +862,7 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
         shelf.castShadow = true;
         shelf.receiveShadow = true;
         root.add(shelf);
+        buildPamphletShelfDecor(root, d.x, d.y, d.w, d.h, h, d.kind === 'medium_shelf');
         break;
       }
 
@@ -997,6 +1013,9 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
       }
     }
   }
+
+  // Retro white square-tiled sink + wall shelf + white fan heater by Table ③'s window (Photo 3!)
+  buildRetroTileSinkAndHeater(root);
 
   // ---- 6. Warm Incandescent Pendant Lights over Hall & Kitchen ----
   const lampCoords: [number, number, number][] = [

@@ -605,3 +605,91 @@ export function createExteriorGroundTexture(
   tex.needsUpdate = true;
   return tex;
 }
+
+/** 3番テーブル窓際のレトロな白い角タイル流し台用テクスチャ（目地線入り・実店舗写真3準拠） */
+export function createRetroTileSinkTexture(repeatX = 2, repeatY = 1): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256, 128);
+  ctx.fillStyle = '#efe8d8';
+  ctx.fillRect(0, 0, 256, 128);
+
+  const cols = 6;
+  const rows = 3;
+  const tw = 256 / cols;
+  const th = 128 / rows;
+  const tones = ['#f5efe1', '#efe8d8', '#f2ebd9', '#eae2cf'];
+  for (let r = 0; r < rows; r++) {
+    for (let col = 0; col < cols; col++) {
+      ctx.fillStyle = tones[(r * 3 + col) % tones.length];
+      ctx.fillRect(col * tw + 2, r * th + 2, tw - 4, th - 4);
+      // Soft porcelain sheen
+      ctx.fillStyle = 'rgba(255, 255, 252, 0.28)';
+      ctx.fillRect(col * tw + 3, r * th + 3, tw - 6, 4);
+    }
+  }
+  // Grout lines
+  ctx.strokeStyle = 'rgba(110, 96, 78, 0.58)';
+  ctx.lineWidth = 2.4;
+  for (let col = 0; col <= cols; col++) {
+    ctx.beginPath();
+    ctx.moveTo(col * tw, 0);
+    ctx.lineTo(col * tw, 128);
+    ctx.stroke();
+  }
+  for (let r = 0; r <= rows; r++) {
+    ctx.beginPath();
+    ctx.moveTo(0, r * th);
+    ctx.lineTo(256, r * th);
+    ctx.stroke();
+  }
+  return toTexture(c, repeatX, repeatY);
+}
+
+/** レジ窓の小さな額縁イラスト＆案内チラシ用テクスチャ（実店舗写真4準拠） */
+export function createMiniPosterTexture(kind: 'frame' | 'notice'): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(128, 128);
+  if (kind === 'frame') {
+    ctx.fillStyle = '#4f3522';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = '#f8f5ec';
+    ctx.fillRect(10, 10, 108, 108);
+    // Tiny watercolor sketch of Mamena Shokudo facade!
+    ctx.fillStyle = '#b9d6c7';
+    ctx.fillRect(22, 62, 84, 34);
+    ctx.fillStyle = '#5a6066';
+    ctx.beginPath();
+    ctx.moveTo(16, 62);
+    ctx.lineTo(64, 32);
+    ctx.lineTo(112, 62);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#faf6eb';
+    ctx.fillRect(46, 72, 36, 18);
+    ctx.fillStyle = '#6c9c4e';
+    ctx.beginPath();
+    ctx.arc(28, 42, 12, 0, Math.PI * 2);
+    ctx.arc(98, 44, 11, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#fdfaf2';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.strokeStyle = '#d4c3a5';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, 120, 120);
+    ctx.fillStyle = '#593b22';
+    ctx.font = '700 16px "Zen Maru Gothic", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('お食事のご案内', 64, 28);
+    ctx.fillStyle = '#e69b38';
+    ctx.fillRect(22, 42, 36, 22);
+    ctx.fillStyle = '#73ab58';
+    ctx.fillRect(70, 42, 36, 22);
+    ctx.fillStyle = '#8a7a68';
+    for (let y = 78; y <= 108; y += 10) {
+      ctx.fillRect(22, y, 84, 4);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
