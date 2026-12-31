@@ -56,7 +56,7 @@ export class SoundEngine {
 
   constructor() {
     const base = import.meta.env.BASE_URL || './';
-    this.bgmUrl = `${base}assets/audio/bgm.mp3`;
+    this.bgmUrl = `${base}assets/audio/bgm.mp3?v=2`;
     this.getSeUrl = `${base}assets/audio/get.mp3`;
     // Start fetching audio bytes early (doesn't require user gesture)
     this.preloadRawAssets();
