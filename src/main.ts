@@ -10,6 +10,8 @@ import { DIFFICULTIES } from './data/difficulty';
 import {
   createDefaultEnvironment,
   fetchOsakishimojimaWeather,
+  resolveHangoutAmbientTrack,
+  type HangoutAmbientMode,
   type IslandEnvironment,
 } from './data/islandWeather';
 import { generateDailyMenu } from './data/menus';
@@ -51,29 +53,53 @@ async function bootstrap(): Promise<void> {
   const overlay = new OverlayRenderer(overlayCanvas);
 
   let currentScreen: ScreenId = 'title';
+  let activePlayMode: 'shift' | 'hangout' = 'shift';
   let selectedDifficulty: DifficultyKey = 'normal';
   let selectedCatId: string = loadSavedPlayerCatId();
   let currentMenu: DailyMenu = generateDailyMenu();
   let localSeasonalEvent: SeasonalEventMenu | null = getActiveSeasonalEvent();
   let activeSeasonalEvent: SeasonalEventMenu | null = localSeasonalEvent;
   let localEnvironment: IslandEnvironment = createDefaultEnvironment();
+  let currentWeatherEnv: IslandEnvironment = localEnvironment;
+  let hangoutAmbientMode: HangoutAmbientMode = 'auto';
   let userPaused = false;
   let localEmoteCooldownUntil = 0;
+
+  const syncHangoutAmbientAudio = (fadeSec = 1.0) => {
+    const track = resolveHangoutAmbientTrack(hangoutAmbientMode, currentWeatherEnv.weather);
+    ui.updateHangoutAmbientButton(hangoutAmbientMode, track);
+    if (currentScreen === 'play' && activePlayMode === 'hangout' && !userPaused) {
+      sound.startHangoutAmbient(track, fadeSec);
+    }
+  };
 
   // Apply default sunny/current-season environment & real-date seasonal event menu!
   engine.setEnvironment(localEnvironment);
   engine.setSeasonalEvent(localSeasonalEvent);
   renderer3D.setEnvironment(localEnvironment);
   ui.updateWeatherBadges(localEnvironment);
+  ui.updateHangoutAmbientButton(
+    hangoutAmbientMode,
+    resolveHangoutAmbientTrack(hangoutAmbientMode, localEnvironment.weather)
+  );
   void fetchOsakishimojimaWeather().then((fetched) => {
     localEnvironment = fetched;
     // Update local/host environment (Guests sync Host's environment during multiplayer!)
     if (net.role !== 'guest') {
+      currentWeatherEnv = localEnvironment;
       engine.setEnvironment(localEnvironment);
       renderer3D.setEnvironment(localEnvironment);
       ui.updateWeatherBadges(localEnvironment);
+      ui.updateHangoutAmbientButton(
+        hangoutAmbientMode,
+        resolveHangoutAmbientTrack(hangoutAmbientMode, localEnvironment.weather)
+      );
       if (currentScreen === 'play' && !engine.paused && !engine.finished) {
-        sound.setRainAmbient(localEnvironment.weather === 'rainy');
+        if (activePlayMode === 'hangout') {
+          syncHangoutAmbientAudio(1.0);
+        } else {
+          sound.setRainAmbient(localEnvironment.weather === 'rainy');
+        }
       }
     }
   });
@@ -235,7 +261,9 @@ async function bootstrap(): Promise<void> {
     if (resultShownForShift && currentScreen === 'result') return;
     resultShownForShift = true;
     resultSyncAccum = 0;
-    sound.stopBgm();
+    activePlayMode = 'shift';
+    sound.stopBgm(0.8);
+    sound.stopHangoutAmbient(0.8);
     if (role === 'guest') {
       sound.play('resultFanfare');
     }
@@ -319,6 +347,8 @@ async function bootstrap(): Promise<void> {
     },
     onStartMenu: (menu, difficulty, playerCount, seasonalEvent) => {
       resultShownForShift = false;
+      activePlayMode = 'shift';
+      sound.stopHangoutAmbient(1.0);
       currentMenu = menu;
       selectedDifficulty = difficulty;
       activeSeasonalEvent = seasonalEvent ?? null;
@@ -328,9 +358,11 @@ async function bootstrap(): Promise<void> {
       ui.showScreen('menu');
     },
     onStartGame: (menu, difficulty, _playerCount, seasonalEvent) => {
+      activePlayMode = 'shift';
       sound.unlock();
       sound.play('get');
-      sound.startBgm();
+      sound.stopHangoutAmbient(1.0);
+      sound.startBgm(1.0);
       ui.closeCatPicker();
       ui.closeRankingModal();
       resultShownForShift = false;
@@ -358,9 +390,11 @@ async function bootstrap(): Promise<void> {
       ui.showToast(`☀️ 営業スタート！あなたは ${net.mySlot}P だにゃ♪`);
     },
     onStartHangout: (playerCount) => {
+      activePlayMode = 'hangout';
+      userPaused = false;
       sound.unlock();
       sound.play('get');
-      sound.startBgm();
+      sound.stopBgm(1.0);
       ui.closeCatPicker();
       ui.closeRankingModal();
       ui.closeHowtoModal();
@@ -380,6 +414,7 @@ async function bootstrap(): Promise<void> {
       currentScreen = 'play';
       ui.showScreen('play');
       ui.setPauseVisible(false);
+      syncHangoutAmbientAudio(1.0);
       requestAnimationFrame(syncStageSize);
       ui.showToast(`🍵 みんなでまめな食堂くつろぎタイム！（${playerCount}人・あなたは ${net.mySlot}P）`);
     },
@@ -393,8 +428,16 @@ async function bootstrap(): Promise<void> {
       lastGuestSeq = state.seq;
       latestGuestNetState = state;
       if (state.environment) {
+        currentWeatherEnv = state.environment;
         ui.updateWeatherBadges(state.environment);
-        sound.setRainAmbient(state.environment.weather === 'rainy' && currentScreen === 'play');
+        if (currentScreen === 'play') {
+          if (activePlayMode === 'hangout' || state.mode === 'hangout') {
+            activePlayMode = 'hangout';
+            syncHangoutAmbientAudio(1.0);
+          } else {
+            sound.setRainAmbient(state.environment.weather === 'rainy');
+          }
+        }
       }
       for (const sfx of state.sounds) {
         sound.play(sfx);
@@ -410,7 +453,9 @@ async function bootstrap(): Promise<void> {
     },
     onReturnLobby: () => {
       resultShownForShift = false;
-      sound.stopBgm();
+      activePlayMode = 'shift';
+      sound.stopBgm(0.6);
+      sound.stopHangoutAmbient(1.0);
       touchControls.resetJoystick();
       ui.updateRegisterPanel(null, net.mySlot);
       currentScreen = 'lobby';
@@ -463,7 +508,9 @@ async function bootstrap(): Promise<void> {
       }
     },
     onHostDisconnected: () => {
-      sound.stopBgm();
+      activePlayMode = 'shift';
+      sound.stopBgm(0.6);
+      sound.stopHangoutAmbient(1.0);
       touchControls.resetJoystick();
       ui.updateRegisterPanel(null, net.mySlot);
       net.leaveRoom();
@@ -690,16 +737,20 @@ async function bootstrap(): Promise<void> {
   /** Start "まめな食堂で過ごすモード" (Solo OR Host Co-op 1..4P!) */
   const startHangoutGameplay = () => {
     if (net.role === 'guest') return;
+    activePlayMode = 'hangout';
+    currentWeatherEnv = localEnvironment;
+    userPaused = false;
+    resultShownForShift = false;
+
+    // Unlock audio & start weather ambient inside the tap/click event for iOS/Android autoplay safety
     sound.unlock();
     sound.play('get');
-    sound.startBgm();
+    sound.stopBgm(1.0);
 
     if (touchControls.isTouchActive() && supportsFullscreenApi() && !isFullscreenActive()) {
       void enterFullscreen();
     }
 
-    userPaused = false;
-    resultShownForShift = false;
     ui.closeCatPicker();
     ui.closeRankingModal();
     ui.closeHowtoModal();
@@ -713,7 +764,6 @@ async function bootstrap(): Promise<void> {
     engine.setEnvironment(localEnvironment);
     renderer3D.setEnvironment(localEnvironment);
     ui.updateWeatherBadges(localEnvironment);
-    sound.setRainAmbient(localEnvironment.weather === 'rainy');
 
     const activeSlots = net.getActiveSlots();
     const slotCatIds = net.role === 'host' ? net.getSlotCatIds() : { 1: selectedCatId };
@@ -730,6 +780,7 @@ async function bootstrap(): Promise<void> {
     currentScreen = 'play';
     ui.showScreen('play');
     ui.setPauseVisible(false);
+    syncHangoutAmbientAudio(1.0);
     requestAnimationFrame(syncStageSize);
     ui.showToast(
       activeSlots.length > 1
@@ -779,9 +830,11 @@ async function bootstrap(): Promise<void> {
 
   document.getElementById('btn-hangout-to-shift')?.addEventListener('click', () => {
     if (net.role === 'guest') return;
+    activePlayMode = 'shift';
     sound.unlock();
     sound.play('orderPop');
-    sound.stopBgm();
+    sound.stopHangoutAmbient(1.0);
+    sound.stopBgm(0.6);
     babanukiUi.reset();
     currentMenu = generateDailyMenu();
     activeSeasonalEvent = localSeasonalEvent;
@@ -795,7 +848,9 @@ async function bootstrap(): Promise<void> {
   });
 
   const leaveLobbyToTitle = () => {
-    sound.stopBgm();
+    activePlayMode = 'shift';
+    sound.stopBgm(0.6);
+    sound.stopHangoutAmbient(1.0);
     net.leaveRoom();
     currentScreen = 'title';
     ui.showScreen('title');
@@ -841,9 +896,12 @@ async function bootstrap(): Promise<void> {
   // Start 5-minute shift (Solo or Host Co-op!)
   const startGameplay = () => {
     if (net.role === 'guest') return;
+    activePlayMode = 'shift';
+    currentWeatherEnv = localEnvironment;
     sound.unlock();
     sound.play('get');
-    sound.startBgm();
+    sound.stopHangoutAmbient(1.0);
+    sound.startBgm(1.0);
 
     if (touchControls.isTouchActive() && supportsFullscreenApi() && !isFullscreenActive()) {
       void enterFullscreen();
@@ -927,7 +985,9 @@ async function bootstrap(): Promise<void> {
   };
 
   const backToTitle = () => {
-    sound.stopBgm();
+    activePlayMode = 'shift';
+    sound.stopBgm(0.8);
+    sound.stopHangoutAmbient(1.0);
     userPaused = false;
     resultShownForShift = false;
     touchControls.resetJoystick();
@@ -936,6 +996,7 @@ async function bootstrap(): Promise<void> {
     ui.updateMakanaiUi(false, 'solo', 0);
     ui.setPlayModeUi('shift', 'solo');
     babanukiUi.reset();
+    currentWeatherEnv = localEnvironment;
     ui.updateWeatherBadges(localEnvironment);
     net.leaveRoom();
     engine.setPaused(true);
@@ -967,6 +1028,18 @@ async function bootstrap(): Promise<void> {
     bgmBtn.textContent = on ? '🔊' : '🔇';
   });
 
+  // Hangout Mode ambient sound toggle (自動（実際の天気） → 波の音 → 雨の音)
+  const hangoutAmbientBtn = document.getElementById('btn-hangout-ambient');
+  hangoutAmbientBtn?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  hangoutAmbientBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    sound.unlock();
+    const order: HangoutAmbientMode[] = ['auto', 'wave', 'rain'];
+    const nextIdx = (order.indexOf(hangoutAmbientMode) + 1) % order.length;
+    hangoutAmbientMode = order[nextIdx];
+    syncHangoutAmbientAudio(1.0);
+  });
+
   const togglePause = () => {
     if (currentScreen !== 'play') return;
     if (net.role === 'guest') {
@@ -980,6 +1053,15 @@ async function bootstrap(): Promise<void> {
     userPaused = !userPaused;
     engine.setPaused(userPaused || touchControls.isPortraitBlocked());
     ui.setPauseVisible(userPaused);
+    if (activePlayMode === 'hangout') {
+      if (userPaused) {
+        touchControls.resetJoystick();
+        sound.stopHangoutAmbient(0.35);
+      } else {
+        syncHangoutAmbientAudio(0.6);
+      }
+      return;
+    }
     if (userPaused) {
       touchControls.resetJoystick();
       sound.pauseBgm();

@@ -1,9 +1,23 @@
 /**
- * Web Audio API サウンドエンジン（実音声ファイル bgm.mp3 / get.mp3 ＋ 補助プロシージャルSE）
- * - bgm.mp3 : 営業中に音量 0.32 でループ再生
- * - get.mp3 : お茶出し・注文受付・厨房伝達・配膳・盛り付け完了・食器収納時に音量 0.30 で多重再生
- * - BGM・get.mp3・その他プロシージャルSEの聴感音量を均一にバランス調整
+ * Web Audio API サウンドエンジン（実音声ファイル bgm.mp3 / wave.mp3 / rain.mp3 / get.mp3 / cat.mp3 ＋ 補助プロシージャルSE）
+ * - bgm.mp3  : 通常営業中に音量 0.32 でループ再生
+ * - wave.mp3 / rain.mp3 : 「食堂でくつろぐモード」専用環境音BGM（約1秒のフェードイン／フェードアウト＆クロスフェード対応）
+ * - get.mp3  : お茶出し・注文受付・厨房伝達・配膳・盛り付け完了・食器収納時に音量 0.30 で多重再生
+ * - cat.mp3  : にゃーエモート時に再生
  */
+import type { HangoutAmbientTrack } from '../data/islandWeather';
+
+/**
+ * くつろぐモード専用環境音（wave.mp3 / rain.mp3）の音量補正定数（初期値 1.0）。
+ * 録音音源の音圧が通常BGMと異なると感じた場合、この値を調整してください（例：0.8 や 1.2）。
+ */
+export const AMBIENT_VOLUME_SCALE = 1.0;
+
+const BGM_VOLUME = 0.32;
+const GET_SE_VOLUME = 0.3;
+const CAT_SE_VOLUME = 0.34;
+const PROC_SE_SCALE = 0.52;
+const AMBIENT_FADE_SEC = 1.0;
 
 export type SoundEffectKey =
   | 'get'
@@ -34,10 +48,29 @@ export type SoundEffectKey =
   | 'emotePurr'
   | 'emoteBow';
 
-const BGM_VOLUME = 0.32;
-const GET_SE_VOLUME = 0.3;
-const CAT_SE_VOLUME = 0.34;
-const PROC_SE_SCALE = 0.52;
+interface AmbientPlaybackHandle {
+  track: HangoutAmbientTrack;
+  kind: 'webaudio' | 'html';
+  source?: AudioBufferSourceNode;
+  gain?: GainNode;
+  audioEl?: HTMLAudioElement;
+  fadeRafId?: number;
+  stopTimerId?: number;
+  stopped: boolean;
+}
+
+export interface AmbientDebugState {
+  wanted: boolean;
+  track: HangoutAmbientTrack;
+  activeTrack: HangoutAmbientTrack | null;
+  activeKind: 'webaudio' | 'html' | null;
+  enabled: boolean;
+  bgmWanted: boolean;
+  bgmActive: boolean;
+  volumeScale: number;
+  targetVolume: number;
+  ctxState: AudioContextState | 'none';
+}
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -46,24 +79,50 @@ export class SoundEngine {
   private bgmUrl: string;
   private getSeUrl: string;
   private catSeUrl: string;
+  private ambientUrls: Record<HangoutAmbientTrack, string>;
 
   private bgmRawPromise: Promise<ArrayBuffer | null> | null = null;
   private getRawPromise: Promise<ArrayBuffer | null> | null = null;
   private catRawPromise: Promise<ArrayBuffer | null> | null = null;
+  private ambientRawPromises: Record<HangoutAmbientTrack, Promise<ArrayBuffer | null> | null> = {
+    wave: null,
+    rain: null,
+  };
+
   private bgmBuffer: AudioBuffer | null = null;
   private getBuffer: AudioBuffer | null = null;
   private catBuffer: AudioBuffer | null = null;
+  private ambientBuffers: Record<HangoutAmbientTrack, AudioBuffer | null> = {
+    wave: null,
+    rain: null,
+  };
+
   private decodingBgm = false;
   private decodingGet = false;
   private decodingCat = false;
+  private decodingAmbient: Record<HangoutAmbientTrack, boolean> = {
+    wave: false,
+    rain: false,
+  };
   private catLoadFailed = false;
+  private ambientLoadFailed: Record<HangoutAmbientTrack, boolean> = {
+    wave: false,
+    rain: false,
+  };
 
   private bgmSource: AudioBufferSourceNode | null = null;
   private bgmGain: GainNode | null = null;
   private bgmHtmlFallback: HTMLAudioElement | null = null;
   private bgmWanted = false;
+  private pendingBgmFadeSec = 0;
 
-  // Soft Web Audio rain ambient noise loop (active only on rainy Osakishimojima days during play!)
+  // Hangout-mode dedicated ambient BGM (wave.mp3 / rain.mp3) with 1s fade-in/out & crossfade
+  private hangoutAmbientWanted = false;
+  private hangoutAmbientTrack: HangoutAmbientTrack = 'wave';
+  private pendingAmbientFadeSec = AMBIENT_FADE_SEC;
+  private activeAmbient: AmbientPlaybackHandle | null = null;
+
+  // Soft Web Audio rain ambient noise loop (active ONLY during rainy normal shift mode)
   private rainWanted = false;
   private rainSource: AudioBufferSourceNode | null = null;
   private rainGain: GainNode | null = null;
@@ -75,8 +134,16 @@ export class SoundEngine {
     this.bgmUrl = `${base}assets/audio/bgm.mp3?v=2`;
     this.getSeUrl = `${base}assets/audio/get.mp3`;
     this.catSeUrl = `${base}assets/audio/cat.mp3`;
-    // Start fetching audio bytes early (doesn't require user gesture)
+    this.ambientUrls = {
+      wave: `${base}assets/audio/wave.mp3`,
+      rain: `${base}assets/audio/rain.mp3`,
+    };
+    // Start fetching audio bytes early (doesn't require user gesture; failures are silently ignored)
     this.preloadRawAssets();
+  }
+
+  private getTargetAmbientVolume(): number {
+    return Math.max(0, Math.min(1, BGM_VOLUME * AMBIENT_VOLUME_SCALE));
   }
 
   private preloadRawAssets(): void {
@@ -104,6 +171,22 @@ export class SoundEngine {
           return null;
         });
     }
+    for (const track of ['wave', 'rain'] as HangoutAmbientTrack[]) {
+      if (!this.ambientRawPromises[track]) {
+        this.ambientRawPromises[track] = fetch(this.ambientUrls[track])
+          .then((r) => {
+            if (!r.ok) {
+              this.ambientLoadFailed[track] = true;
+              return null;
+            }
+            return r.arrayBuffer();
+          })
+          .catch(() => {
+            this.ambientLoadFailed[track] = true;
+            return null;
+          });
+      }
+    }
   }
 
   public registerAudioFile(key: SoundEffectKey, url: string): void {
@@ -117,14 +200,23 @@ export class SoundEngine {
   public setEnabled(flag: boolean): void {
     this.enabled = flag;
     if (!flag) {
-      this.stopBgmNodes();
+      this.stopBgmNodes(0.15);
       this.stopRainNodes();
-    } else {
-      if (this.bgmWanted) {
-        this.startBgm();
+      if (this.activeAmbient) {
+        const handle = this.activeAmbient;
+        this.activeAmbient = null;
+        this.fadeOutAmbientHandle(handle, 0.15);
       }
-      if (this.rainWanted) {
-        this.startRainNodes();
+    } else {
+      if (this.hangoutAmbientWanted) {
+        this.startHangoutAmbient(this.hangoutAmbientTrack, 0.7);
+      } else {
+        if (this.bgmWanted) {
+          this.startBgm(0.5);
+        }
+        if (this.rainWanted) {
+          this.startRainNodes();
+        }
       }
     }
   }
@@ -135,7 +227,7 @@ export class SoundEngine {
   }
 
   /**
-   * タイトル画面・営業開始ボタン等のタップ時に同期呼び出しし、
+   * タイトル画面・営業開始／くつろぐモード開始ボタン等のタップ時に同期呼び出しし、
    * iOS Safari / Android Chrome のオーディオ自動再生制限を確実に解除する。
    */
   public unlock(): void {
@@ -144,7 +236,11 @@ export class SoundEngine {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
-        this.ctx = new AudioCtx();
+        try {
+          this.ctx = new AudioCtx();
+        } catch {
+          this.ctx = null;
+        }
       }
     }
     if (this.ctx) {
@@ -162,6 +258,11 @@ export class SoundEngine {
         // Ignore if already unlocked
       }
       this.ensureDecodedBuffers();
+    }
+
+    // If audio was requested before gesture unlocked (e.g. multiplayer Guest entering hangout), start now!
+    if (this.enabled && this.hangoutAmbientWanted && !this.activeAmbient) {
+      this.tryStartAmbientNow(this.hangoutAmbientTrack, this.pendingAmbientFadeSec);
     }
   }
 
@@ -218,8 +319,8 @@ export class SoundEngine {
             this.bgmBuffer = buf;
             // Seamlessly upgrade fallback HTMLAudio to gapless WebAudio Buffer loop if playing
             if (this.bgmWanted && this.enabled && !this.bgmSource) {
-              this.stopHtmlFallback();
-              this.startWebAudioBgm();
+              this.stopHtmlFallback(0);
+              this.startWebAudioBgm(this.pendingBgmFadeSec > 0 ? 0.35 : 0);
             }
           }
         })
@@ -228,17 +329,77 @@ export class SoundEngine {
           this.decodingBgm = false;
         });
     }
+
+    for (const track of ['wave', 'rain'] as HangoutAmbientTrack[]) {
+      if (
+        !this.ambientBuffers[track] &&
+        !this.decodingAmbient[track] &&
+        !this.ambientLoadFailed[track] &&
+        this.ambientRawPromises[track]
+      ) {
+        this.decodingAmbient[track] = true;
+        this.ambientRawPromises[track]!
+          .then((raw) => {
+            if (!raw || !this.ctx) return null;
+            return this.ctx.decodeAudioData(raw.slice(0));
+          })
+          .then((buf) => {
+            if (buf) {
+              this.ambientBuffers[track] = buf;
+              if (
+                this.hangoutAmbientWanted &&
+                this.enabled &&
+                this.hangoutAmbientTrack === track
+              ) {
+                if (!this.activeAmbient) {
+                  this.startWebAudioAmbient(track, this.pendingAmbientFadeSec);
+                } else if (
+                  this.activeAmbient.track === track &&
+                  this.activeAmbient.kind === 'html'
+                ) {
+                  // Upgrade HTML fallback to gapless WebAudio loop smoothly
+                  const old = this.activeAmbient;
+                  this.activeAmbient = null;
+                  this.fadeOutAmbientHandle(old, 0.35);
+                  this.startWebAudioAmbient(track, 0.35);
+                }
+              }
+            } else {
+              this.ambientLoadFailed[track] = true;
+            }
+          })
+          .catch(() => {
+            if (!this.ambientLoadFailed[track]) {
+              // Fetch succeeded (HTTP 200) but decodeAudioData failed -> fall back safely to HTMLAudio
+              if (
+                this.hangoutAmbientWanted &&
+                this.enabled &&
+                this.hangoutAmbientTrack === track &&
+                !this.activeAmbient
+              ) {
+                this.startHtmlAmbientFallback(track, this.pendingAmbientFadeSec);
+              }
+            }
+          })
+          .finally(() => {
+            this.decodingAmbient[track] = false;
+          });
+      }
+    }
   }
 
-  public startBgm(): void {
+  // ---- Normal Shift BGM (bgm.mp3) ----
+
+  public startBgm(fadeSec = 0): void {
     this.bgmWanted = true;
+    this.pendingBgmFadeSec = Math.max(0, fadeSec);
     if (!this.enabled) return;
     this.unlock();
 
     if (this.bgmBuffer && this.ctx) {
       if (!this.bgmSource) {
-        this.stopHtmlFallback();
-        this.startWebAudioBgm();
+        this.stopHtmlFallback(0);
+        this.startWebAudioBgm(fadeSec);
       }
       return;
     }
@@ -256,7 +417,7 @@ export class SoundEngine {
     }
   }
 
-  private startWebAudioBgm(): void {
+  private startWebAudioBgm(fadeSec = 0): void {
     if (!this.ctx || !this.bgmBuffer || !this.enabled) return;
     try {
       const src = this.ctx.createBufferSource();
@@ -264,7 +425,13 @@ export class SoundEngine {
       src.loop = true;
 
       const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(BGM_VOLUME, this.ctx.currentTime);
+      const now = this.ctx.currentTime;
+      if (fadeSec > 0.02) {
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(BGM_VOLUME, now + fadeSec);
+      } else {
+        gain.gain.setValueAtTime(BGM_VOLUME, now);
+      }
 
       src.connect(gain);
       gain.connect(this.ctx.destination);
@@ -277,13 +444,285 @@ export class SoundEngine {
     }
   }
 
-  public stopBgm(): void {
+  public stopBgm(fadeSec = 0): void {
     this.bgmWanted = false;
-    this.stopBgmNodes();
+    this.stopBgmNodes(fadeSec);
     this.setRainAmbient(false);
   }
 
-  /** 雨の日限定の控えめで心地よい雨の環境音（BGMを邪魔しない極小音量） */
+  // ---- Hangout Mode Dedicated Weather Ambient BGM (wave.mp3 / rain.mp3) ----
+
+  /**
+   * 「食堂でくつろぐモード」専用の環境音BGMを約1秒のフェードイン／クロスフェードでループ再生する。
+   * - 既に同じトラックが再生中ならそのまま維持し、別トラックへ切り替える場合は約1秒で滑らかにクロスフェード。
+   * - 音声ファイル読み込み失敗時や自動再生制限時でも例外を投げず安全にフォールバックする。
+   */
+  public startHangoutAmbient(
+    track: HangoutAmbientTrack,
+    fadeSec: number = AMBIENT_FADE_SEC
+  ): void {
+    const safeFade = Math.max(0.05, fadeSec);
+    this.hangoutAmbientWanted = true;
+    this.hangoutAmbientTrack = track;
+    this.pendingAmbientFadeSec = safeFade;
+
+    // Ensure shift synthesized rain is off so it never layers on top of rain.mp3/wave.mp3
+    this.setRainAmbient(false);
+
+    if (!this.enabled) return;
+    this.unlock();
+    this.tryStartAmbientNow(track, safeFade);
+  }
+
+  /** くつろぐモード専用環境音を約1秒のフェードアウトで停止する */
+  public stopHangoutAmbient(fadeSec: number = AMBIENT_FADE_SEC): void {
+    this.hangoutAmbientWanted = false;
+    if (this.activeAmbient) {
+      const handle = this.activeAmbient;
+      this.activeAmbient = null;
+      this.fadeOutAmbientHandle(handle, Math.max(0.05, fadeSec));
+    }
+  }
+
+  private tryStartAmbientNow(track: HangoutAmbientTrack, fadeSec: number): void {
+    if (!this.enabled || !this.hangoutAmbientWanted) return;
+
+    // Already playing the requested track cleanly
+    if (this.activeAmbient && !this.activeAmbient.stopped && this.activeAmbient.track === track) {
+      this.rampAmbientHandleToTarget(this.activeAmbient, Math.min(fadeSec, 0.5));
+      return;
+    }
+
+    // Smoothly fade out previous track (crossfade!)
+    if (this.activeAmbient && !this.activeAmbient.stopped) {
+      const prev = this.activeAmbient;
+      this.activeAmbient = null;
+      this.fadeOutAmbientHandle(prev, fadeSec);
+    }
+
+    if (this.ambientLoadFailed[track]) {
+      return;
+    }
+
+    // Prefer Web Audio GainNode path (supports reliable 1s fade & volume scaling on iOS Safari too!)
+    if (this.ctx) {
+      if (this.ambientBuffers[track]) {
+        this.startWebAudioAmbient(track, fadeSec);
+      } else {
+        // Trigger/wait for async decode (already unlocked synchronously inside user tap);
+        // ensureDecodedBuffers() will auto-start startWebAudioAmbient as soon as decode finishes.
+        this.ensureDecodedBuffers();
+      }
+      return;
+    }
+
+    // Rare fallback when browser lacks AudioContext completely
+    this.startHtmlAmbientFallback(track, fadeSec);
+  }
+
+  private startWebAudioAmbient(track: HangoutAmbientTrack, fadeSec: number): void {
+    if (!this.ctx || !this.enabled || !this.hangoutAmbientWanted) return;
+    if (this.hangoutAmbientTrack !== track) return;
+    const buffer = this.ambientBuffers[track];
+    if (!buffer) return;
+
+    if (this.activeAmbient && !this.activeAmbient.stopped) {
+      if (this.activeAmbient.track === track && this.activeAmbient.kind === 'webaudio') {
+        return;
+      }
+      const prev = this.activeAmbient;
+      this.activeAmbient = null;
+      this.fadeOutAmbientHandle(prev, fadeSec);
+    }
+
+    try {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+
+      const gain = this.ctx.createGain();
+      const now = this.ctx.currentTime;
+      const targetVol = Math.max(0.0001, this.getTargetAmbientVolume());
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(targetVol, now + Math.max(0.05, fadeSec));
+
+      src.connect(gain);
+      gain.connect(this.ctx.destination);
+      src.start(0);
+
+      this.activeAmbient = {
+        track,
+        kind: 'webaudio',
+        source: src,
+        gain,
+        stopped: false,
+      };
+    } catch {
+      // Never break gameplay if audio fails to start
+    }
+  }
+
+  private startHtmlAmbientFallback(track: HangoutAmbientTrack, fadeSec: number): void {
+    if (!this.enabled || !this.hangoutAmbientWanted || this.ambientLoadFailed[track]) return;
+    try {
+      const el = new Audio(this.ambientUrls[track]);
+      el.loop = true;
+      el.volume = 0;
+      const handle: AmbientPlaybackHandle = {
+        track,
+        kind: 'html',
+        audioEl: el,
+        stopped: false,
+      };
+      el.addEventListener('error', () => {
+        this.ambientLoadFailed[track] = true;
+        handle.stopped = true;
+        if (this.activeAmbient === handle) {
+          this.activeAmbient = null;
+        }
+      });
+      this.activeAmbient = handle;
+
+      const targetVol = this.getTargetAmbientVolume();
+      const durMs = Math.max(50, fadeSec * 1000);
+      const startMs = performance.now();
+      const stepFadeIn = (ts: number) => {
+        if (handle.stopped) return;
+        const p = Math.min(1, (ts - startMs) / durMs);
+        try {
+          el.volume = Math.max(0, Math.min(1, targetVol * p));
+        } catch {
+          // Ignore on read-only volume platforms
+        }
+        if (p < 1) {
+          handle.fadeRafId = requestAnimationFrame(stepFadeIn);
+        }
+      };
+
+      el.play()
+        .then(() => {
+          if (!handle.stopped) {
+            handle.fadeRafId = requestAnimationFrame(stepFadeIn);
+          }
+        })
+        .catch(() => {
+          // Silently ignore autoplay block or decode failure
+        });
+    } catch {
+      this.ambientLoadFailed[track] = true;
+    }
+  }
+
+  private rampAmbientHandleToTarget(handle: AmbientPlaybackHandle, fadeSec: number): void {
+    if (handle.stopped) return;
+    const targetVol = Math.max(0.0001, this.getTargetAmbientVolume());
+    if (handle.kind === 'webaudio' && handle.gain && this.ctx) {
+      try {
+        const now = this.ctx.currentTime;
+        const cur = Math.max(0.0001, handle.gain.gain.value);
+        handle.gain.gain.cancelScheduledValues(now);
+        handle.gain.gain.setValueAtTime(cur, now);
+        handle.gain.gain.linearRampToValueAtTime(targetVol, now + Math.max(0.05, fadeSec));
+      } catch {
+        // Ignore
+      }
+    } else if (handle.kind === 'html' && handle.audioEl) {
+      try {
+        handle.audioEl.volume = targetVol;
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  private fadeOutAmbientHandle(handle: AmbientPlaybackHandle, fadeSec: number): void {
+    if (handle.stopped) return;
+    handle.stopped = true;
+    if (handle.fadeRafId !== undefined) {
+      cancelAnimationFrame(handle.fadeRafId);
+      handle.fadeRafId = undefined;
+    }
+    if (handle.stopTimerId !== undefined) {
+      window.clearTimeout(handle.stopTimerId);
+      handle.stopTimerId = undefined;
+    }
+
+    const dur = Math.max(0.05, fadeSec);
+
+    if (handle.kind === 'webaudio' && handle.source && handle.gain && this.ctx) {
+      const src = handle.source;
+      const gain = handle.gain;
+      try {
+        const now = this.ctx.currentTime;
+        const cur = Math.max(0.0001, gain.gain.value);
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(cur, now);
+        gain.gain.linearRampToValueAtTime(0.0001, now + dur);
+        src.stop(now + dur + 0.04);
+      } catch {
+        try {
+          src.stop();
+        } catch {
+          // Ignore
+        }
+      }
+      handle.stopTimerId = window.setTimeout(() => {
+        try {
+          src.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore
+        }
+      }, Math.ceil((dur + 0.08) * 1000));
+      return;
+    }
+
+    if (handle.kind === 'html' && handle.audioEl) {
+      const el = handle.audioEl;
+      const startVol = Number.isFinite(el.volume) ? el.volume : 0;
+      const startMs = performance.now();
+      const durMs = dur * 1000;
+      const stepOut = (ts: number) => {
+        const p = Math.min(1, (ts - startMs) / durMs);
+        try {
+          el.volume = Math.max(0, Math.min(1, startVol * (1 - p)));
+        } catch {
+          // Ignore
+        }
+        if (p < 1) {
+          handle.fadeRafId = requestAnimationFrame(stepOut);
+        } else {
+          try {
+            el.pause();
+            el.currentTime = 0;
+          } catch {
+            // Ignore
+          }
+        }
+      };
+      handle.fadeRafId = requestAnimationFrame(stepOut);
+    }
+  }
+
+  /** デバッグ・検証用の現在オーディオ状態サマリ */
+  public getDebugAudioState(): AmbientDebugState {
+    return {
+      wanted: this.hangoutAmbientWanted,
+      track: this.hangoutAmbientTrack,
+      activeTrack:
+        this.activeAmbient && !this.activeAmbient.stopped ? this.activeAmbient.track : null,
+      activeKind:
+        this.activeAmbient && !this.activeAmbient.stopped ? this.activeAmbient.kind : null,
+      enabled: this.enabled,
+      bgmWanted: this.bgmWanted,
+      bgmActive: Boolean(this.bgmSource || (this.bgmHtmlFallback && !this.bgmHtmlFallback.paused)),
+      volumeScale: AMBIENT_VOLUME_SCALE,
+      targetVolume: this.getTargetAmbientVolume(),
+      ctxState: this.ctx ? this.ctx.state : 'none',
+    };
+  }
+
+  /** 通常営業モードの雨の日限定の控えめな雨の環境音（BGMを邪魔しない極小音量） */
   public setRainAmbient(active: boolean): void {
     this.rainWanted = active;
     if (!active || !this.enabled) {
@@ -361,41 +800,100 @@ export class SoundEngine {
 
   public pauseBgm(): void {
     if (!this.bgmWanted) return;
-    this.stopBgmNodes();
+    this.stopBgmNodes(0.2);
   }
 
   public resumeBgm(): void {
     if (this.bgmWanted && this.enabled) {
-      this.startBgm();
+      this.startBgm(0.35);
     }
   }
 
-  private stopBgmNodes(): void {
-    if (this.bgmSource) {
+  private stopBgmNodes(fadeSec = 0): void {
+    const src = this.bgmSource;
+    const gain = this.bgmGain;
+    this.bgmSource = null;
+    this.bgmGain = null;
+
+    if (src && gain && this.ctx && fadeSec > 0.02) {
       try {
-        this.bgmSource.stop();
-        this.bgmSource.disconnect();
+        const now = this.ctx.currentTime;
+        const cur = Math.max(0.0001, gain.gain.value);
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(cur, now);
+        gain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+        src.stop(now + fadeSec + 0.04);
       } catch {
-        // Ignore already stopped
+        try {
+          src.stop();
+        } catch {
+          // Ignore
+        }
       }
-      this.bgmSource = null;
-    }
-    if (this.bgmGain) {
-      try {
-        this.bgmGain.disconnect();
-      } catch {
-        // Ignore
+      window.setTimeout(() => {
+        try {
+          src.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore
+        }
+      }, Math.ceil((fadeSec + 0.08) * 1000));
+    } else {
+      if (src) {
+        try {
+          src.stop();
+          src.disconnect();
+        } catch {
+          // Ignore already stopped
+        }
       }
-      this.bgmGain = null;
+      if (gain) {
+        try {
+          gain.disconnect();
+        } catch {
+          // Ignore
+        }
+      }
     }
-    this.stopHtmlFallback();
+    this.stopHtmlFallback(fadeSec);
   }
 
-  private stopHtmlFallback(): void {
-    if (this.bgmHtmlFallback) {
-      this.bgmHtmlFallback.pause();
-      this.bgmHtmlFallback.currentTime = 0;
-      this.bgmHtmlFallback = null;
+  private stopHtmlFallback(fadeSec = 0): void {
+    const el = this.bgmHtmlFallback;
+    if (!el) return;
+    this.bgmHtmlFallback = null;
+
+    if (fadeSec > 0.02 && !el.paused) {
+      const startVol = Number.isFinite(el.volume) ? el.volume : BGM_VOLUME;
+      const startMs = performance.now();
+      const durMs = fadeSec * 1000;
+      const stepOut = (ts: number) => {
+        const p = Math.min(1, (ts - startMs) / durMs);
+        try {
+          el.volume = Math.max(0, Math.min(1, startVol * (1 - p)));
+        } catch {
+          // Ignore
+        }
+        if (p < 1) {
+          requestAnimationFrame(stepOut);
+        } else {
+          try {
+            el.pause();
+            el.currentTime = 0;
+          } catch {
+            // Ignore
+          }
+        }
+      };
+      requestAnimationFrame(stepOut);
+      return;
+    }
+
+    try {
+      el.pause();
+      el.currentTime = 0;
+    } catch {
+      // Ignore
     }
   }
 

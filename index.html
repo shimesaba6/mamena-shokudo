@@ -323,10 +323,21 @@
           <!-- 左上：大きくて見やすいオーバークック風 進行中注文伝票（営業中のみ） -->
           <div id="hud-tickets" class="hud-tickets"></div>
 
-          <!-- 左上：過ごすモード専用 控えめくつろぎバッジ -->
-          <div id="hud-hangout-pill" class="hud-hangout-pill hidden">
-            <span>🍵</span>
-            <strong>まめな食堂でくつろぎ中</strong>
+          <!-- 左上：過ごすモード専用 控えめくつろぎバッジ＋環境音トグル -->
+          <div class="hud-hangout-top-left">
+            <div id="hud-hangout-pill" class="hud-hangout-pill hidden">
+              <span>🍵</span>
+              <strong>まめな食堂でくつろぎ中</strong>
+            </div>
+            <button
+              id="btn-hangout-ambient"
+              class="hud-ambient-toggle hidden"
+              type="button"
+              title="環境音を切り替え（自動／波の音／雨の音）"
+              aria-label="くつろぐモードの環境音切り替え"
+            >
+              🌊 環境音: 自動（波）
+            </button>
           </div>
 
           <!-- 中央上：のんびり島内放送テロップ（放送中のみふわっと表示） -->

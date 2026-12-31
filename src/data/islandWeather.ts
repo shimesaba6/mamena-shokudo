@@ -1,5 +1,22 @@
 export type WeatherKind = 'sunny' | 'cloudy' | 'rainy' | 'snowy';
 export type SeasonKind = 'spring' | 'summer' | 'autumn' | 'winter';
+export type HangoutAmbientTrack = 'wave' | 'rain';
+export type HangoutAmbientMode = 'auto' | 'wave' | 'rain';
+
+/**
+ * くつろぐモードの環境音トラック決定：
+ * - 自動（auto）：晴れ・くもり・天気未取得 → wave.mp3 ／ 雨・雪・雷などの悪天候 → rain.mp3
+ * - 手動（wave / rain）：選択した環境音を優先再生
+ */
+export function resolveHangoutAmbientTrack(
+  mode: HangoutAmbientMode,
+  weather: WeatherKind | null | undefined
+): HangoutAmbientTrack {
+  if (mode === 'wave') return 'wave';
+  if (mode === 'rain') return 'rain';
+  if (weather === 'rainy' || weather === 'snowy') return 'rain';
+  return 'wave';
+}
 
 export interface IslandEnvironment {
   weather: WeatherKind;

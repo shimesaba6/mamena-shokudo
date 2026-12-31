@@ -4180,11 +4180,19 @@ body.virtual-landscape-body {
   display: none !important;
 }
 
-.hud-hangout-pill {
+.hud-hangout-top-left {
   position: absolute;
   top: calc(12px + var(--safe-top));
   left: calc(12px + var(--safe-left));
   z-index: 14;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.hud-hangout-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -4199,6 +4207,45 @@ body.virtual-landscape-body {
 }
 
 .hud-hangout-pill.hidden {
+  display: none;
+}
+
+.hud-ambient-toggle {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(58, 37, 21, 0.68);
+  backdrop-filter: blur(4px);
+  color: #fff6e3;
+  border: 1px solid rgba(255, 232, 188, 0.45);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: 0 3px 10px rgba(28, 16, 8, 0.22);
+  transition: transform 0.12s ease, background 0.16s ease, border-color 0.16s ease;
+}
+
+.hud-ambient-toggle:hover {
+  background: rgba(74, 48, 27, 0.84);
+  border-color: rgba(255, 232, 188, 0.72);
+}
+
+.hud-ambient-toggle:active {
+  transform: scale(0.95);
+}
+
+.hud-ambient-toggle.is-manual {
+  border-color: rgba(164, 224, 152, 0.72);
+}
+
+.hud-ambient-toggle.hidden {
   display: none;
 }
 
@@ -4971,11 +5018,20 @@ body.virtual-landscape-body {
   }
 
   /* Compact Hangout HUD & Babanuki Tabletop on 844×390 & 667×375 */
-  .hud-hangout-pill {
+  .hud-hangout-top-left {
     top: calc(8px + var(--safe-top));
     left: calc(8px + var(--safe-left));
+    gap: 4px;
+  }
+
+  .hud-hangout-pill {
     padding: 3px 10px;
     font-size: 11px;
+  }
+
+  .hud-ambient-toggle {
+    padding: 2px 8px;
+    font-size: 9.5px;
   }
 
   .hud-pill-btn {

@@ -1,7 +1,12 @@
 import { getAllLoadedSprites, getCatSprite } from '../assets/spriteLoader';
 import { getCatById, PLAYABLE_CATS } from '../data/cats';
 import { DIFFICULTIES, SHIFT_DURATION_SECONDS } from '../data/difficulty';
-import { formatEnvironmentBadge, type IslandEnvironment } from '../data/islandWeather';
+import {
+  formatEnvironmentBadge,
+  type HangoutAmbientMode,
+  type HangoutAmbientTrack,
+  type IslandEnvironment,
+} from '../data/islandWeather';
 import { TABLES } from '../data/mapLayout';
 import { BUSINESS_HOURS_LABEL } from '../data/menus';
 import {
@@ -734,6 +739,7 @@ export class UIController {
     stage?.classList.toggle('in-hangout', isHangout);
 
     document.getElementById('hud-hangout-pill')?.classList.toggle('hidden', !isHangout);
+    document.getElementById('btn-hangout-ambient')?.classList.toggle('hidden', !isHangout);
     document
       .getElementById('btn-hangout-to-shift')
       ?.classList.toggle('hidden', !isHangout || role === 'guest');
@@ -742,6 +748,30 @@ export class UIController {
       document.getElementById('menu-popover')?.classList.add('hidden');
       this.clearOrderTickets();
     }
+  }
+
+  /** くつろぐモード専用・環境音トグルボタンの表示更新（自動／波の音／雨の音） */
+  public updateHangoutAmbientButton(
+    mode: HangoutAmbientMode,
+    resolvedTrack: HangoutAmbientTrack
+  ): void {
+    const btn = document.getElementById('btn-hangout-ambient');
+    if (!btn) return;
+    const icon = resolvedTrack === 'rain' ? '☔' : '🌊';
+    let label: string;
+    if (mode === 'auto') {
+      label = `${icon} 環境音: 自動（${resolvedTrack === 'rain' ? '雨' : '波'}）`;
+    } else if (mode === 'wave') {
+      label = '🌊 環境音: 波の音';
+    } else {
+      label = '☔ 環境音: 雨の音';
+    }
+    if (btn.textContent !== label) {
+      btn.textContent = label;
+    }
+    btn.dataset.ambientMode = mode;
+    btn.dataset.ambientTrack = resolvedTrack;
+    btn.classList.toggle('is-manual', mode !== 'auto');
   }
 
   public showToast(msg: string): void {
