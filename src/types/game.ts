@@ -372,6 +372,27 @@ export interface BabanukiParticipantPublic {
   finishedRank: number | null;
 }
 
+export type BabanukiResolveStage = 'reveal' | 'move' | 'outcome' | 'agari';
+
+export interface BabanukiResolveView {
+  actionId: number;
+  stage: BabanukiResolveStage;
+  drawerId: string;
+  drawerName: string;
+  drawerCatId: string;
+  targetId: string;
+  targetName: string;
+  targetCatId: string;
+  pickedCardIndex: number;
+  pickedCardUid: number | null; // Only populated when viewer is Target (for stable card highlight)
+  drawnCard: BabanukiCard | null; // Only populated when viewer is Drawer, Target, or public pair match!
+  drawnIsBaba: boolean; // Only true when viewer is Drawer or Target
+  isPairMatched: boolean;
+  matchedCard: BabanukiCard | null; // Populated on pair match reveal (or for Drawer)
+  matchedPartnerUid: number | null; // Only populated when viewer is Drawer (highlights matching card in hand)
+  agariNames: string[];
+}
+
 export interface BabanukiClientState {
   active: boolean;
   phase: 'invite' | 'playing' | 'finished';
@@ -383,6 +404,8 @@ export interface BabanukiClientState {
   myHand: BabanukiCard[];
   currentTurnId: string | null;
   drawTargetId: string | null;
+  resolve: BabanukiResolveView | null;
+  newCardUid: number | null;
   lastEventText: string;
   lastMatchedCatId: string | null;
   lastMatchedLabel: string | null;

@@ -1,7 +1,9 @@
 import { getCatSprite } from '../assets/spriteLoader';
 import { TABLES } from '../data/mapLayout';
 import type {
+  BabanukiCard,
   BabanukiClientState,
+  BabanukiResolveView,
   PlayerEntity,
   PlayerSlot,
 } from '../types/game';
@@ -22,13 +24,14 @@ const EMOTE_BADGE_MAP = {
 } as const;
 
 /**
- * ほのぼの「まめなババ抜き」2D木目テーブルUI（スマホ横持ち1画面完結・差分再描画）
- * - 追加画像アセット0：既存の透過済み猫イラスト12種をそのままカード絵柄に描画
- * - ババ（ジョーカー）は「💤 おひるねねこ」（島レモン添えSVG）カード
- * - 「負け」表記は一切使わず、「💤 今日ののんびり担当になったにゃ！（おつかれさま〜）」で和やかに決着
+ * ほのぼの「まめなババ抜き」2D木目テーブルUI（スマホ横持ち1画面完結・演出アニメーション付き）
+ * - カード引き抜きフリップ演出、ババ引きのプルプル揺れ、ペア成立の2枚並び＆キラキラ消去、
+ *   手札入り時の NEW ハイライト、相手に引かれたカードの表向き浮き上がり＋吹き出し、第3者裏向き移動、
+ *   あがり祝福演出を閲覧者の立場ごとにプライバシー厳守で表示する。
  */
 export class BabanukiUiController {
   private lastModalKey = '';
+  private lastStageKey = '';
   private lastSeatBarKey = '';
   private lastInviteKey = '';
 
@@ -78,9 +81,11 @@ export class BabanukiUiController {
 
   public reset(): void {
     this.lastModalKey = '';
+    this.lastStageKey = '';
     this.lastSeatBarKey = '';
     this.lastInviteKey = '';
     document.getElementById('babanuki-modal')?.classList.add('hidden');
+    document.getElementById('babanuki-stage')?.classList.add('hidden');
     document.getElementById('hangout-seat-bar')?.classList.add('hidden');
     document.getElementById('babanuki-invite-banner')?.classList.add('hidden');
   }
@@ -147,16 +152,19 @@ export class BabanukiUiController {
     if (!amParticipant || !babanuki) {
       if (this.lastModalKey !== '') {
         this.lastModalKey = '';
+        this.lastStageKey = '';
         modal.classList.add('hidden');
       }
       return;
     }
 
-    // Build diff key including active emotes so emote bubbles update immediately without blinking cards!
     const emoteSig = allPlayers
       .map((pl) => `${pl.slot}:${pl.emote ? `${pl.emote.kind}:${pl.emote.seq}` : '-'}`)
       .join(',');
-    const modalKey = `${babanuki.seq}|${babanuki.phase}|${babanuki.currentTurnId}|${babanuki.myHand.length}|${emoteSig}`;
+    const resSig = babanuki.resolve
+      ? `${babanuki.resolve.actionId}:${babanuki.resolve.stage}`
+      : 'idle';
+    const modalKey = `${babanuki.seq}|${babanuki.phase}|${babanuki.currentTurnId}|${babanuki.myHand.length}|${resSig}|${babanuki.newCardUid ?? 0}|${emoteSig}`;
     if (modalKey === this.lastModalKey) return;
     this.lastModalKey = modalKey;
 
@@ -184,11 +192,24 @@ export class BabanukiUiController {
     }
 
     if (babanuki.phase === 'invite') {
+      this.hideCenterStage();
       this.renderInvitePhase(babanuki, emoteBySlot, localSlot);
     } else if (babanuki.phase === 'playing') {
       this.renderPlayingPhase(babanuki, emoteBySlot);
     } else if (babanuki.phase === 'finished') {
+      this.hideCenterStage();
       this.renderFinishedPhase(babanuki);
+    }
+  }
+
+  private hideCenterStage(): void {
+    if (this.lastStageKey !== '') {
+      this.lastStageKey = '';
+      const stageEl = document.getElementById('babanuki-stage');
+      if (stageEl) {
+        stageEl.classList.add('hidden');
+        stageEl.innerHTML = '';
+      }
     }
   }
 
@@ -235,33 +256,72 @@ export class BabanukiUiController {
     babanuki: BabanukiClientState,
     emoteBySlot: Map<PlayerSlot, string>
   ): void {
-    const isMyTurn = babanuki.currentTurnId === babanuki.myParticipantId;
+    const resolve = babanuki.resolve;
+    const isResolving = Boolean(resolve);
+    const isMyTurn = !isResolving && babanuki.currentTurnId === babanuki.myParticipantId;
+    const isDrawer = Boolean(resolve && resolve.drawerId === babanuki.myParticipantId);
+    const isTarget = Boolean(resolve && resolve.targetId === babanuki.myParticipantId);
+
+    // 1. Contextual Turn / Action Status Banner
     const turnBanner = document.getElementById('babanuki-turn-banner');
     if (turnBanner) {
-      const cur = babanuki.participants.find((p) => p.id === babanuki.currentTurnId);
-      const tgt = babanuki.participants.find((p) => p.id === babanuki.drawTargetId);
-      if (isMyTurn && tgt) {
-        turnBanner.textContent = `✨ あなたの番！ ${tgt.name} の裏向きカードを1枚タップしてね`;
-        turnBanner.className = 'baba-turn-banner is-my-turn';
-      } else if (cur) {
-        turnBanner.textContent = `🐾 ${cur.name} がカードを選んでいるにゃ…`;
-        turnBanner.className = 'baba-turn-banner';
+      if (resolve) {
+        if (resolve.stage === 'agari') {
+          turnBanner.textContent = `🎉 ${resolve.agariNames.join('・')} あがり！拍手〜👏`;
+          turnBanner.className = 'baba-turn-banner is-agari';
+        } else if (resolve.stage === 'outcome' && resolve.isPairMatched && resolve.drawnCard) {
+          turnBanner.textContent = `✨ ${resolve.drawerName} が「${resolve.drawnCard.label}」ペア成立！`;
+          turnBanner.className = 'baba-turn-banner is-pair';
+        } else if (isDrawer && resolve.drawnCard) {
+          if (resolve.drawnIsBaba) {
+            turnBanner.textContent = '💤 おひるねねこ（ババ）を引いちゃった…！';
+            turnBanner.className = 'baba-turn-banner is-baba-alert';
+          } else {
+            turnBanner.textContent = `🃏 「${resolve.drawnCard.label}」を引いたよ！`;
+            turnBanner.className = 'baba-turn-banner is-my-turn';
+          }
+        } else if (isTarget && resolve.drawnCard) {
+          if (resolve.drawnIsBaba) {
+            turnBanner.textContent = `✨ ${resolve.drawerName} にババを引いてもらったにゃ！`;
+            turnBanner.className = 'baba-turn-banner is-pair';
+          } else {
+            turnBanner.textContent = `👀 ${resolve.drawerName} に「${resolve.drawnCard.label}」を引かれたよ！`;
+            turnBanner.className = 'baba-turn-banner is-pulled-alert';
+          }
+        } else {
+          turnBanner.textContent = `🃏 ${resolve.drawerName} が ${resolve.targetName} から1枚引いているにゃ…`;
+          turnBanner.className = 'baba-turn-banner';
+        }
       } else {
-        turnBanner.textContent = '';
+        const cur = babanuki.participants.find((p) => p.id === babanuki.currentTurnId);
+        const tgt = babanuki.participants.find((p) => p.id === babanuki.drawTargetId);
+        if (isMyTurn && tgt) {
+          turnBanner.textContent = `✨ あなたの番！ ${tgt.name} の裏向きカードを1枚タップしてね`;
+          turnBanner.className = 'baba-turn-banner is-my-turn';
+        } else if (cur) {
+          turnBanner.textContent = `🐾 ${cur.name} が考え中にゃ…`;
+          turnBanner.className = 'baba-turn-banner';
+        } else {
+          turnBanner.textContent = '';
+          turnBanner.className = 'baba-turn-banner';
+        }
       }
     }
 
-    // Opponents row (strictly face-down card backs only!)
+    // 2. Opponents row (strictly face-down backs; input locked during resolving!)
     const oppsEl = document.getElementById('babanuki-opponents');
     if (oppsEl) {
       oppsEl.innerHTML = '';
       const others = babanuki.participants.filter((p) => p.id !== babanuki.myParticipantId);
       for (const opp of others) {
-        const isDrawTarget = isMyTurn && babanuki.drawTargetId === opp.id && opp.cardCount > 0;
-        const isThinking = babanuki.currentTurnId === opp.id;
+        const isDrawTarget =
+          isMyTurn && !isResolving && babanuki.drawTargetId === opp.id && opp.cardCount > 0;
+        const isThinking = !isResolving && babanuki.currentTurnId === opp.id;
+        const isActiveDrawer = Boolean(resolve && resolve.drawerId === opp.id);
+        const isActiveTarget = Boolean(resolve && resolve.targetId === opp.id);
 
         const box = document.createElement('div');
-        box.className = `baba-opp-card ${isDrawTarget ? 'is-draw-target' : ''} ${isThinking ? 'is-thinking' : ''} ${opp.finishedRank ? 'is-done' : ''}`;
+        box.className = `baba-opp-card ${isDrawTarget ? 'is-draw-target' : ''} ${isThinking || isActiveDrawer ? 'is-thinking' : ''} ${opp.finishedRank ? 'is-done' : ''}`;
 
         const head = document.createElement('div');
         head.className = 'baba-opp-head';
@@ -298,7 +358,12 @@ export class BabanukiUiController {
           for (let i = 0; i < opp.cardCount; i++) {
             const backBtn = document.createElement('button');
             backBtn.type = 'button';
-            backBtn.className = `baba-card-back ${isDrawTarget ? 'is-pickable' : ''}`;
+            let extraCls = '';
+            if (isActiveTarget && resolve && i === resolve.pickedCardIndex) {
+              if (resolve.stage === 'reveal') extraCls = ' is-opp-pulled';
+              else if (resolve.stage === 'move') extraCls = ' is-opp-flying';
+            }
+            backBtn.className = `baba-card-back ${isDrawTarget ? 'is-pickable' : ''}${extraCls}`;
             backBtn.disabled = !isDrawTarget;
             backBtn.innerHTML = `<span class="bcb-paw">🐾</span>`;
             if (isDrawTarget) {
@@ -318,7 +383,10 @@ export class BabanukiUiController {
       }
     }
 
-    // My own hand (face-up cat illustrations + cute "💤 おひるねねこ" Baba card)
+    // 3. Animated Center Stage Overlay (rebuilt ONLY on actionId/stage change so CSS animations never stutter!)
+    this.renderCenterStage(babanuki, resolve, isDrawer, isTarget);
+
+    // 4. My Own Hand (with Pulled-Card Highlight + Speech Tag, Match-Partner Glow, and NEW Badge!)
     const handEl = document.getElementById('babanuki-my-hand');
     const handCountEl = document.getElementById('babanuki-my-hand-count');
     const me = babanuki.participants.find((p) => p.id === babanuki.myParticipantId);
@@ -338,28 +406,236 @@ export class BabanukiUiController {
         handEl.appendChild(done);
       } else {
         for (const card of babanuki.myHand) {
-          const el = document.createElement('div');
-          el.className = `baba-hand-card ${card.kind === 'baba' ? 'is-baba-card' : ''}`;
-          if (card.kind === 'baba') {
-            el.innerHTML = `
-              <span class="bhc-badge baba-badge">ババ</span>
-              <div class="bhc-baba-art" aria-hidden="true">💤🍋</div>
-              <span class="bhc-name">おひるねねこ</span>
-            `;
-          } else {
-            const c = document.createElement('canvas');
-            c.width = 52;
-            c.height = 52;
-            this.drawCatOnCanvas(c, card.catId, 3);
-            const nm = document.createElement('span');
-            nm.className = 'bhc-name';
-            nm.textContent = card.label;
-            el.append(c, nm);
+          const isMyPulledReveal = Boolean(
+            isTarget &&
+              resolve &&
+              resolve.stage === 'reveal' &&
+              card.uid === resolve.pickedCardUid
+          );
+          const isMyPulledMove = Boolean(
+            isTarget &&
+              resolve &&
+              resolve.stage === 'move' &&
+              card.uid === resolve.pickedCardUid
+          );
+          const isMyMatchPartner = Boolean(
+            isDrawer &&
+              resolve &&
+              (resolve.stage === 'reveal' || resolve.stage === 'move') &&
+              resolve.isPairMatched &&
+              card.uid === resolve.matchedPartnerUid
+          );
+          const isNewCard = Boolean(!isResolving || resolve?.stage === 'outcome') &&
+            babanuki.newCardUid === card.uid;
+
+          const cardEl = this.createFaceUpCardEl(card, 'baba-hand-card');
+          if (isMyPulledReveal) {
+            cardEl.classList.add('is-my-pulled');
+            if (resolve?.drawnIsBaba) cardEl.classList.add('is-baba-escaped');
+            const tag = document.createElement('span');
+            tag.className = `baba-pulled-tag ${resolve?.drawnIsBaba ? 'is-escaped' : ''}`;
+            tag.textContent = resolve?.drawnIsBaba
+              ? '✨ ババがぬけた〜！'
+              : `${resolve?.drawerName ?? '相手'}に引かれた！`;
+            cardEl.appendChild(tag);
+          } else if (isMyPulledMove) {
+            cardEl.classList.add('is-my-flying-out');
+          } else if (isMyMatchPartner) {
+            cardEl.classList.add('is-match-partner');
+            const tag = document.createElement('span');
+            tag.className = 'baba-partner-tag';
+            tag.textContent = '✨ ペア！';
+            cardEl.appendChild(tag);
           }
-          handEl.appendChild(el);
+
+          if (isNewCard) {
+            cardEl.classList.add('is-new-card');
+            if (resolve?.stage === 'outcome') {
+              cardEl.classList.add('anim-new-settle');
+            }
+            const nb = document.createElement('span');
+            nb.className = 'bhc-new-badge';
+            nb.textContent = 'NEW';
+            cardEl.appendChild(nb);
+          }
+
+          handEl.appendChild(cardEl);
         }
       }
     }
+  }
+
+  private renderCenterStage(
+    _babanuki: BabanukiClientState,
+    resolve: BabanukiResolveView | null,
+    isDrawer: boolean,
+    isTarget: boolean
+  ): void {
+    const stageEl = document.getElementById('babanuki-stage');
+    if (!stageEl) return;
+
+    if (!resolve) {
+      this.hideCenterStage();
+      return;
+    }
+
+    const stageKey = `${resolve.actionId}|${resolve.stage}|${isDrawer ? 'D' : isTarget ? 'T' : 'O'}`;
+    if (stageKey === this.lastStageKey) return;
+    this.lastStageKey = stageKey;
+
+    stageEl.innerHTML = '';
+
+    // Stage 4: Agari Celebration (visible to everyone!)
+    if (resolve.stage === 'agari' && resolve.agariNames.length > 0) {
+      stageEl.classList.remove('hidden');
+      const wrap = document.createElement('div');
+      wrap.className = 'baba-stage-agari anim-pop-in';
+      wrap.innerHTML = `
+        <span class="bs-sparkles" aria-hidden="true">✨🌸✨</span>
+        <strong>🎉 ${resolve.agariNames.join('・')} あがり！</strong>
+        <span>手札がぜんぶ揃ったにゃ〜👏</span>
+      `;
+      stageEl.appendChild(wrap);
+      return;
+    }
+
+    // Stage 3: Outcome
+    if (resolve.stage === 'outcome') {
+      if (resolve.isPairMatched && resolve.drawnCard) {
+        // Public pair match celebration: 2 matching face-up cards + sparkles!
+        stageEl.classList.remove('hidden');
+        const wrap = document.createElement('div');
+        wrap.className = 'baba-stage-pair anim-pair-burst';
+
+        const badge = document.createElement('div');
+        badge.className = 'bs-pair-badge';
+        badge.textContent = isDrawer
+          ? `✨ ペア成立！（${resolve.drawnCard.label}）`
+          : `✨ ${resolve.drawerName} がペアを揃えたよ！`;
+
+        const row = document.createElement('div');
+        row.className = 'bs-pair-cards';
+        const c1 = this.createFaceUpCardEl(resolve.drawnCard, 'baba-stage-card is-pair-left');
+        const c2 = this.createFaceUpCardEl(
+          resolve.matchedCard ?? resolve.drawnCard,
+          'baba-stage-card is-pair-right'
+        );
+        row.append(c1, c2);
+
+        const sparks = document.createElement('div');
+        sparks.className = 'bs-sparkle-ring';
+        sparks.setAttribute('aria-hidden', 'true');
+        sparks.innerHTML = '<span>✨</span><span>⭐</span><span>✨</span><span>💛</span>';
+
+        wrap.append(badge, row, sparks);
+        stageEl.appendChild(wrap);
+        return;
+      }
+
+      // Not matched -> keep center clean so Drawer immediately sees the NEW card in their hand!
+      stageEl.classList.add('hidden');
+      return;
+    }
+
+    // Stage 1 ('reveal') & Stage 2 ('move')
+    if (isDrawer && resolve.drawnCard) {
+      stageEl.classList.remove('hidden');
+      const wrap = document.createElement('div');
+      wrap.className = 'baba-stage-reveal';
+
+      if (resolve.stage === 'reveal') {
+        const cardEl = this.createFaceUpCardEl(resolve.drawnCard, 'baba-stage-card anim-flip-in');
+        if (resolve.drawnIsBaba) {
+          cardEl.classList.add('anim-baba-shake');
+        }
+        const caption = document.createElement('div');
+        caption.className = `bs-caption ${resolve.drawnIsBaba ? 'is-baba' : ''}`;
+        caption.textContent = resolve.drawnIsBaba
+          ? '💤 おひるねねこ（ババ）を引いちゃった…！'
+          : `✨ 「${resolve.drawnCard.label}」を引いた！`;
+        wrap.append(cardEl, caption);
+      } else {
+        // stage === 'move' for Drawer
+        if (resolve.isPairMatched) {
+          const cardEl = this.createFaceUpCardEl(resolve.drawnCard, 'baba-stage-card anim-pulse-gold');
+          const caption = document.createElement('div');
+          caption.className = 'bs-caption is-pair';
+          caption.textContent = '✨ おっ、同じカードがあるにゃ…！';
+          wrap.append(cardEl, caption);
+        } else {
+          const cardEl = this.createFaceUpCardEl(
+            resolve.drawnCard,
+            'baba-stage-card anim-slide-to-hand'
+          );
+          const caption = document.createElement('div');
+          caption.className = 'bs-caption';
+          caption.textContent = '🃏 あなたの手札へ…';
+          wrap.append(cardEl, caption);
+        }
+      }
+      stageEl.appendChild(wrap);
+      return;
+    }
+
+    if (isTarget) {
+      // Target's own hand card is dramatically rising face-up in .baba-my-hand!
+      // Keep center compact so it never hides the rising hand card.
+      if (resolve.stage === 'reveal') {
+        stageEl.classList.remove('hidden');
+        const pill = document.createElement('div');
+        pill.className = `baba-stage-pill anim-pop-in ${resolve.drawnIsBaba ? 'is-escaped' : 'is-pulled'}`;
+        pill.textContent = resolve.drawnIsBaba
+          ? `✨ ${resolve.drawerName} にババを引いてもらった〜！`
+          : `👀 ${resolve.drawerName} に「${resolve.drawnCard?.label ?? ''}」を引かれた！`;
+        stageEl.appendChild(pill);
+      } else {
+        stageEl.classList.remove('hidden');
+        const pill = document.createElement('div');
+        pill.className = 'baba-stage-pill anim-fade-up';
+        pill.textContent = `🃏 ${resolve.drawerName} のもとへ渡ったよ`;
+        stageEl.appendChild(pill);
+      }
+      return;
+    }
+
+    // Third-Party Observer (3-4 player mode, or watching 2 NPCs draw from each other!)
+    // STRICTLY face-down card back — zero card identity leak!
+    stageEl.classList.remove('hidden');
+    const wrap = document.createElement('div');
+    wrap.className = 'baba-stage-observer';
+
+    const backCard = document.createElement('div');
+    backCard.className = `baba-stage-back ${resolve.stage === 'move' ? 'anim-slide-across' : 'anim-lift-back'}`;
+    backCard.innerHTML = '<span>🐾</span>';
+
+    const cap = document.createElement('div');
+    cap.className = 'bs-caption';
+    cap.textContent = `🃏 ${resolve.targetName} → ${resolve.drawerName}`;
+
+    wrap.append(backCard, cap);
+    stageEl.appendChild(wrap);
+  }
+
+  private createFaceUpCardEl(card: BabanukiCard, baseClass: string): HTMLDivElement {
+    const el = document.createElement('div');
+    el.className = `${baseClass} ${card.kind === 'baba' ? 'is-baba-card' : ''}`;
+    if (card.kind === 'baba') {
+      el.innerHTML = `
+        <span class="bhc-badge baba-badge">ババ</span>
+        <div class="bhc-baba-art" aria-hidden="true">💤🍋</div>
+        <span class="bhc-name">おひるねねこ</span>
+      `;
+    } else {
+      const c = document.createElement('canvas');
+      c.width = 56;
+      c.height = 56;
+      this.drawCatOnCanvas(c, card.catId, 3);
+      const nm = document.createElement('span');
+      nm.className = 'bhc-name';
+      nm.textContent = card.label;
+      el.append(c, nm);
+    }
+    return el;
   }
 
   private renderFinishedPhase(babanuki: BabanukiClientState): void {

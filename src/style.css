@@ -5243,3 +5243,563 @@ body.virtual-landscape-body {
     font-size: 10.5px;
   }
 }
+
+/* =====================================================================
+   Phase 4: Babanuki Resolving Animations (Flip, Pull Highlight, Pair Burst, NEW, Agari)
+   ===================================================================== */
+.baba-phase-playing {
+  position: relative;
+}
+
+.baba-turn-banner.is-pair {
+  background: linear-gradient(90deg, #b8f2c2, #fff4b8, #b8f2c2);
+  color: #2c5218;
+  box-shadow: 0 0 0 2px rgba(255, 252, 232, 0.78);
+}
+
+.baba-turn-banner.is-baba-alert {
+  background: linear-gradient(90deg, #e7d9ff, #fff0c2, #e7d9ff);
+  color: #4a277a;
+  box-shadow: 0 0 0 2px rgba(235, 218, 255, 0.8);
+}
+
+.baba-turn-banner.is-pulled-alert {
+  background: linear-gradient(90deg, #ffd5b8, #ffe9b8, #ffd5b8);
+  color: #7d2c0b;
+  box-shadow: 0 0 0 2px rgba(255, 224, 188, 0.8);
+}
+
+.baba-turn-banner.is-agari {
+  background: linear-gradient(90deg, #ffe58f, #ffbfd6, #ffe58f);
+  color: #6b2342;
+  box-shadow: 0 0 0 2px rgba(255, 248, 225, 0.85);
+}
+
+/* Opponent card lift & slide when pulled */
+.baba-card-back.is-opp-pulled {
+  transform: translateY(-10px) scale(1.12);
+  border-color: #ff9c3b;
+  background: linear-gradient(155deg, #fff6d6 0%, #ffcf66 100%);
+  box-shadow: 0 6px 14px rgba(255, 168, 56, 0.65);
+  transition: transform 0.28s ease;
+}
+
+.baba-card-back.is-opp-flying {
+  animation: oppCardFlyOut 0.48s ease-in forwards;
+}
+
+@keyframes oppCardFlyOut {
+  0% {
+    transform: translateY(-10px) scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(22px) scale(0.75);
+    opacity: 0;
+  }
+}
+
+/* Target's own card raised face-up + speech tag when pulled by opponent! */
+.baba-my-hand {
+  padding-top: 8px;
+}
+
+.baba-hand-card {
+  transition: transform 0.24s ease, box-shadow 0.24s ease, border-color 0.24s ease;
+}
+
+.baba-hand-card.is-my-pulled {
+  transform: translateY(-16px) scale(1.12);
+  border-color: #ff5d38;
+  box-shadow: 0 0 0 3px rgba(255, 118, 56, 0.45), 0 10px 20px rgba(42, 16, 4, 0.45);
+  z-index: 6;
+  animation: myPulledRise 0.34s cubic-bezier(0.22, 1.28, 0.36, 1) both;
+}
+
+.baba-hand-card.is-my-pulled.is-baba-escaped {
+  border-color: #46b868;
+  box-shadow: 0 0 0 3px rgba(102, 219, 134, 0.55), 0 10px 22px rgba(20, 62, 32, 0.4);
+}
+
+@keyframes myPulledRise {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    transform: translateY(-16px) scale(1.12);
+  }
+}
+
+.baba-hand-card.is-my-flying-out {
+  z-index: 6;
+  animation: myCardSlideToOpp 0.48s ease-in forwards;
+}
+
+@keyframes myCardSlideToOpp {
+  0% {
+    transform: translateY(-16px) scale(1.12) rotateY(0deg);
+    opacity: 1;
+  }
+  55% {
+    transform: translateY(-38px) scale(0.96) rotateY(90deg);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateY(-62px) scale(0.72) rotateY(180deg);
+    opacity: 0;
+  }
+}
+
+.baba-pulled-tag,
+.baba-partner-tag {
+  position: absolute;
+  top: -22px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #eb542a;
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  box-shadow: 0 3px 8px rgba(42, 16, 4, 0.35);
+  border: 1.5px solid #fff7e6;
+  pointer-events: none;
+  z-index: 8;
+}
+
+.baba-pulled-tag.is-escaped {
+  background: linear-gradient(90deg, #3da65c, #d99b1e);
+}
+
+.baba-partner-tag {
+  background: #e39519;
+}
+
+/* Drawer's matching partner card glowing eagerly in hand */
+.baba-hand-card.is-match-partner {
+  transform: translateY(-10px) scale(1.08);
+  border-color: #ffca28;
+  box-shadow: 0 0 0 3px rgba(255, 212, 71, 0.55), 0 8px 18px rgba(64, 38, 4, 0.4);
+  z-index: 5;
+}
+
+/* Newly settled card in Drawer's hand ("NEW" badge + soft highlight!) */
+.baba-hand-card.is-new-card {
+  border-color: #ffba24;
+  box-shadow: 0 0 0 3px rgba(255, 206, 84, 0.55), 0 5px 14px rgba(54, 32, 6, 0.35);
+}
+
+.baba-hand-card.anim-new-settle {
+  animation: newCardSettle 0.42s cubic-bezier(0.22, 1.25, 0.36, 1) both;
+}
+
+@keyframes newCardSettle {
+  0% {
+    transform: translateY(-14px) scale(1.08);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+.bhc-new-badge {
+  position: absolute;
+  top: -8px;
+  left: -6px;
+  background: linear-gradient(180deg, #ff9924, #e06712);
+  color: #fff;
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1.5px solid #fffaf0;
+  box-shadow: 0 2px 6px rgba(42, 18, 4, 0.32);
+}
+
+/* ---- Center Stage Animated Overlay (Floating cleanly inside tabletop, NEVER overflows!) ---- */
+.baba-stage {
+  position: absolute;
+  inset: 28px 8px 72px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  perspective: 700px;
+}
+
+.baba-stage.hidden {
+  display: none;
+}
+
+.baba-stage-reveal,
+.baba-stage-pair,
+.baba-stage-observer {
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  position: relative;
+}
+
+.baba-stage-card {
+  width: 78px;
+  background: #fffdf5;
+  border: 3px solid #e6a83a;
+  border-radius: 12px;
+  padding: 5px 4px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  box-shadow: 0 12px 26px rgba(24, 10, 2, 0.52);
+  position: relative;
+  transform-style: preserve-3d;
+}
+
+.baba-stage-card canvas {
+  width: 56px;
+  height: 56px;
+}
+
+.baba-stage-card .bhc-baba-art {
+  width: 56px;
+  height: 56px;
+  font-size: 26px;
+}
+
+.baba-stage-card .bhc-name {
+  font-size: 10px;
+}
+
+.baba-stage-card.is-baba-card {
+  background: linear-gradient(175deg, #f3ecff 0%, #fff7d4 100%);
+  border-color: #9e7bd6;
+}
+
+.baba-stage-card.anim-flip-in {
+  animation: stageFlipIn 0.44s cubic-bezier(0.22, 1.18, 0.36, 1) both;
+}
+
+.baba-stage-card.anim-flip-in.anim-baba-shake {
+  animation:
+    stageFlipIn 0.42s cubic-bezier(0.22, 1.18, 0.36, 1) both,
+    babaTremble 0.44s ease-in-out 0.42s 1 both;
+}
+
+@keyframes stageFlipIn {
+  0% {
+    transform: translateY(-28px) scale(0.55) rotateY(180deg);
+    opacity: 0.25;
+  }
+  55% {
+    transform: translateY(-4px) scale(1.06) rotateY(82deg);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translateY(0) scale(1.08) rotateY(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes babaTremble {
+  0%, 100% {
+    transform: scale(1.08) rotate(0deg);
+  }
+  20% {
+    transform: scale(1.1) rotate(-6deg);
+  }
+  45% {
+    transform: scale(1.1) rotate(6deg);
+  }
+  70% {
+    transform: scale(1.09) rotate(-4deg);
+  }
+  88% {
+    transform: scale(1.08) rotate(3deg);
+  }
+}
+
+.baba-stage-card.anim-slide-to-hand {
+  animation: stageSlideToHand 0.48s ease-in forwards;
+}
+
+@keyframes stageSlideToHand {
+  0% {
+    transform: translateY(0) scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(58px) scale(0.76);
+    opacity: 0.12;
+  }
+}
+
+.baba-stage-card.anim-pulse-gold {
+  border-color: #ffd54f;
+  box-shadow: 0 0 22px rgba(255, 213, 79, 0.8), 0 10px 24px rgba(24, 10, 2, 0.45);
+}
+
+.bs-caption {
+  background: rgba(48, 25, 8, 0.9);
+  color: #fff8e2;
+  border: 1.5px solid rgba(255, 224, 152, 0.72);
+  border-radius: 999px;
+  padding: 3px 12px;
+  font-size: 11.5px;
+  font-weight: 800;
+  box-shadow: 0 4px 12px rgba(20, 8, 2, 0.4);
+  white-space: nowrap;
+  max-width: 96%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bs-caption.is-baba {
+  background: rgba(74, 42, 118, 0.92);
+  border-color: #d9c2ff;
+}
+
+.bs-caption.is-pair {
+  background: rgba(48, 96, 36, 0.92);
+  border-color: #c2f0b4;
+}
+
+/* Pair Match 2-card side-by-side burst & float-away */
+.bs-pair-badge {
+  background: linear-gradient(90deg, #ffe27a, #ffb84d);
+  color: #542804;
+  border: 2px solid #fffdf5;
+  border-radius: 999px;
+  padding: 3px 14px;
+  font-size: 12px;
+  font-weight: 900;
+  box-shadow: 0 4px 14px rgba(34, 14, 2, 0.4);
+}
+
+.bs-pair-cards {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.baba-stage-pair.anim-pair-burst {
+  animation: pairMatchBurst 0.92s ease-in-out forwards;
+}
+
+@keyframes pairMatchBurst {
+  0% {
+    transform: scale(0.76);
+    opacity: 0;
+  }
+  20% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  72% {
+    transform: scale(1.04) translateY(-4px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.84) translateY(-22px);
+    opacity: 0;
+  }
+}
+
+.bs-sparkle-ring {
+  position: absolute;
+  inset: -14px -26px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 18px;
+  pointer-events: none;
+  animation: sparkleTwinkle 0.85s ease-out forwards;
+}
+
+@keyframes sparkleTwinkle {
+  0% {
+    transform: scale(0.5);
+    opacity: 0;
+  }
+  35% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
+}
+
+/* Target compact notification pill */
+.baba-stage-pill {
+  background: rgba(54, 26, 8, 0.9);
+  color: #fff8e6;
+  border: 2px solid #ff9c54;
+  border-radius: 999px;
+  padding: 5px 15px;
+  font-size: 12px;
+  font-weight: 900;
+  box-shadow: 0 6px 18px rgba(24, 10, 2, 0.42);
+}
+
+.baba-stage-pill.is-escaped {
+  background: rgba(34, 88, 48, 0.92);
+  border-color: #a4eb9b;
+}
+
+.anim-pop-in {
+  animation: stagePopIn 0.28s cubic-bezier(0.22, 1.24, 0.36, 1) both;
+}
+
+@keyframes stagePopIn {
+  0% {
+    transform: scale(0.75);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.anim-fade-up {
+  animation: stageFadeUp 0.45s ease-out forwards;
+}
+
+@keyframes stageFadeUp {
+  0% {
+    transform: translateY(4px);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(-10px);
+    opacity: 0.2;
+  }
+}
+
+/* Observer face-down card glide */
+.baba-stage-back {
+  width: 50px;
+  height: 70px;
+  border-radius: 9px;
+  background: linear-gradient(155deg, #fff3cf 0%, #e0ba78 100%);
+  border: 2.5px solid #6e421a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  box-shadow: 0 8px 20px rgba(24, 10, 2, 0.45);
+}
+
+.baba-stage-back.anim-lift-back {
+  animation: stagePopIn 0.32s ease-out both;
+}
+
+.baba-stage-back.anim-slide-across {
+  animation: observerSlideAcross 0.48s ease-in-out forwards;
+}
+
+@keyframes observerSlideAcross {
+  0% {
+    transform: translateX(-28px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(36px) scale(0.84);
+    opacity: 0.15;
+  }
+}
+
+/* Agari celebration banner */
+.baba-stage-agari {
+  background: linear-gradient(180deg, #fffaf0 0%, #ffeec2 100%);
+  color: #54280c;
+  border: 3px solid #f0a830;
+  border-radius: 18px;
+  padding: 10px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  box-shadow: 0 12px 30px rgba(24, 10, 2, 0.48);
+}
+
+.baba-stage-agari strong {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 16px;
+}
+
+.baba-stage-agari span {
+  font-size: 11px;
+  font-weight: 700;
+  color: #7d4e24;
+}
+
+/* Compact mobile landscape fit (844×390 & 667×375): stage cards stay 100% inside tabletop! */
+@media (max-height: 500px) {
+  .baba-stage {
+    inset: 22px 6px 56px;
+  }
+  .baba-stage-card {
+    width: 60px;
+    padding: 3px 3px 2px;
+    border-radius: 9px;
+    border-width: 2.5px;
+  }
+  .baba-stage-card canvas,
+  .baba-stage-card .bhc-baba-art {
+    width: 40px;
+    height: 40px;
+    font-size: 20px;
+  }
+  .baba-stage-card .bhc-name {
+    font-size: 8.5px;
+  }
+  .bs-caption,
+  .bs-pair-badge,
+  .baba-stage-pill {
+    font-size: 10px;
+    padding: 2px 10px;
+  }
+  .baba-stage-back {
+    width: 38px;
+    height: 52px;
+    font-size: 16px;
+  }
+  .baba-hand-card.is-my-pulled {
+    transform: translateY(-12px) scale(1.09);
+  }
+  .baba-pulled-tag,
+  .baba-partner-tag {
+    top: -19px;
+    font-size: 8.5px;
+    padding: 1px 6px;
+  }
+  .baba-stage-agari {
+    padding: 7px 16px;
+  }
+  .baba-stage-agari strong {
+    font-size: 13.5px;
+  }
+}
+
+#app.virtual-landscape .baba-stage {
+  inset: 22px 6px 56px;
+}
+#app.virtual-landscape .baba-stage-card {
+  width: 60px;
+}
+#app.virtual-landscape .baba-stage-card canvas,
+#app.virtual-landscape .baba-stage-card .bhc-baba-art {
+  width: 40px;
+  height: 40px;
+}
