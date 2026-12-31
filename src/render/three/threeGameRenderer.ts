@@ -600,8 +600,8 @@ export class ThreeGameRenderer {
     const px = isMakanai ? 4.0 : localPv ? localPv.smoothX : snap.player.x + 0.5;
     const pz = isMakanai ? 18.85 : localPv ? localPv.smoothZ : snap.player.y + 0.5;
 
-    const clampedX = isMakanai ? px : Math.max(5.8, Math.min(MAP_COLS - 5.8, px));
-    const clampedZ = isMakanai ? pz : Math.max(5.0, Math.min(MAP_ROWS - 4.4, pz));
+    const clampedX = isMakanai ? px : Math.max(4.6, Math.min(MAP_COLS - 4.2, px));
+    const clampedZ = isMakanai ? pz : Math.max(4.8, Math.min(MAP_ROWS - 2.1, pz));
 
     if (!this.camInitialized) {
       this.camFocus.set(clampedX, 0.35, clampedZ);

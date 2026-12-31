@@ -5,6 +5,7 @@ export interface IslandEnvironment {
   weather: WeatherKind;
   season: SeasonKind;
   weatherCode: number | null;
+  temperatureC: number | null;
   isLiveApi: boolean;
 }
 
@@ -45,13 +46,14 @@ export function createDefaultEnvironment(): IslandEnvironment {
     weather: 'sunny',
     season: getCurrentSeason(),
     weatherCode: null,
+    temperatureC: null,
     isLiveApi: false,
   };
 }
 
 /**
- * Open-Meteo API（無料・APIキー不要）で広島県呉市豊町久比・大崎下島付近の現在天気を取得する。
- * オフラインや通信失敗時はエラーを出さずデフォルトの「晴れ」にフォールバックする。
+ * Open-Meteo API（無料・APIキー不要）で広島県呉市豊町久比・大崎下島付近の現在天気＆気温を取得する。
+ * オフラインや通信失敗時はエラーを出さずデフォルトの「晴れ」（気温非表示）にフォールバックする。
  */
 export async function fetchOsakishimojimaWeather(): Promise<IslandEnvironment> {
   const season = getCurrentSeason();
@@ -60,26 +62,33 @@ export async function fetchOsakishimojimaWeather(): Promise<IslandEnvironment> {
 
   try {
     const res = await fetch(
-      'https://api.open-meteo.com/v1/forecast?latitude=34.18&longitude=132.85&current=weather_code',
+      'https://api.open-meteo.com/v1/forecast?latitude=34.18&longitude=132.85&current=weather_code,temperature_2m',
       { signal: controller.signal }
     );
     if (!res.ok) {
-      return { weather: 'sunny', season, weatherCode: null, isLiveApi: false };
+      return { weather: 'sunny', season, weatherCode: null, temperatureC: null, isLiveApi: false };
     }
-    const data = (await res.json()) as { current?: { weather_code?: number } };
+    const data = (await res.json()) as {
+      current?: { weather_code?: number; temperature_2m?: number };
+    };
     const code = data?.current?.weather_code;
+    const rawTemp = data?.current?.temperature_2m;
+    const temperatureC =
+      typeof rawTemp === 'number' && Number.isFinite(rawTemp) ? Math.round(rawTemp) : null;
+
     if (typeof code !== 'number' || !Number.isFinite(code)) {
-      return { weather: 'sunny', season, weatherCode: null, isLiveApi: false };
+      return { weather: 'sunny', season, weatherCode: null, temperatureC, isLiveApi: false };
     }
     return {
       weather: mapWmoCodeToWeather(code),
       season,
       weatherCode: code,
+      temperatureC,
       isLiveApi: true,
     };
   } catch {
-    // Offline or network timeout -> quietly fall back to sunny Setouchi daytime
-    return { weather: 'sunny', season, weatherCode: null, isLiveApi: false };
+    // Offline or network timeout -> quietly fall back to sunny Setouchi daytime without temperature
+    return { weather: 'sunny', season, weatherCode: null, temperatureC: null, isLiveApi: false };
   } finally {
     window.clearTimeout(timer);
   }
@@ -88,5 +97,11 @@ export async function fetchOsakishimojimaWeather(): Promise<IslandEnvironment> {
 export function formatEnvironmentBadge(env: IslandEnvironment, compact = false): string {
   const w = WEATHER_LABELS[env.weather] ?? WEATHER_LABELS.sunny;
   const s = SEASON_LABELS[env.season] ?? '冬';
-  return compact ? `${w.icon} ${w.label}（${s}）` : `${w.icon} 大崎下島・${w.label}（${s}）`;
+  const tempSuffix =
+    typeof env.temperatureC === 'number' && Number.isFinite(env.temperatureC)
+      ? ` ${Math.round(env.temperatureC)}℃`
+      : '';
+  return compact
+    ? `${w.icon} ${w.label}（${s}）${tempSuffix}`
+    : `${w.icon} 大崎下島・${w.label}（${s}）${tempSuffix}`;
 }

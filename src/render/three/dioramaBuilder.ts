@@ -9,6 +9,8 @@ import {
   type MapData,
 } from '../../data/mapLayout';
 import {
+  createDomaMortarTexture,
+  createExteriorGroundTexture,
   createKitchenTileTexture,
   createLatticeWindowTexture,
   createPlasterWallTexture,
@@ -17,6 +19,7 @@ import {
   createTableWoodTexture,
   createWoodFloorTexture,
 } from './textures';
+import { buildMamenaExterior } from './exteriorBuilder';
 
 /**
  * 3D古民家ジオラマビルダー（reference/見取り図.jpg & 内装写真4枚 忠実再現）
@@ -100,19 +103,24 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
     roughness: 0.12,
   });
 
-  // ---- 0. Cozy Warm Garden Ground Surround (visible gently past exterior windows) ----
+  // ---- 0. Real-World Mamena Shokudo Exterior Ground & Scenery (Photos 2, 3, 4!) ----
+  const extMargin = 16;
+  const exteriorGroundTex = createExteriorGroundTexture(MAP_COLS, MAP_ROWS, extMargin);
   const surround = new THREE.Mesh(
-    new THREE.PlaneGeometry(MAP_COLS + 30, MAP_ROWS + 30),
-    new THREE.MeshStandardMaterial({ color: '#6d7c59', roughness: 0.96 })
+    new THREE.PlaneGeometry(MAP_COLS + extMargin * 2, MAP_ROWS + extMargin * 2),
+    new THREE.MeshStandardMaterial({ map: exteriorGroundTex, roughness: 0.96 })
   );
   surround.rotation.x = -Math.PI / 2;
   surround.position.set(MAP_COLS / 2, -0.18, MAP_ROWS / 2);
   surround.receiveShadow = true;
   root.add(surround);
 
-  // Wooden diorama base plinth (Overcooked miniature board feel!)
+  // Build authentic south porch/noren/stone wall, west crates/AC/log/trees, east lane/flowers/annex
+  buildMamenaExterior(root);
+
+  // Wooden diorama base plinth (subtle timber skirt grounding the building)
   const plinth = new THREE.Mesh(
-    new THREE.BoxGeometry(MAP_COLS + 0.6, 0.26, MAP_ROWS + 0.6),
+    new THREE.BoxGeometry(MAP_COLS + 0.4, 0.24, MAP_ROWS + 0.4),
     darkTimberMat
   );
   plinth.position.set(MAP_COLS / 2, -0.14, MAP_ROWS / 2);
@@ -126,6 +134,35 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
   hallFloor.position.set(5.5, 0, 15.0);
   hallFloor.receiveShadow = true;
   root.add(hallFloor);
+
+  // Table ③ Bay: Authentic Pale-Gray Mortar / Doma Concrete Floor (Photo 1!) + Warm Wood Threshold Trim
+  const domaMortarTex = createDomaMortarTexture(1.6, 1.1);
+  const domaFloorMat = new THREE.MeshStandardMaterial({
+    map: domaMortarTex,
+    roughness: 0.86,
+    metalness: 0.02,
+  });
+  const table3DomaFloor = new THREE.Mesh(new THREE.PlaneGeometry(9.05, 5.05), domaFloorMat);
+  table3DomaFloor.rotation.x = -Math.PI / 2;
+  table3DomaFloor.position.set(5.48, 0.007, 19.5);
+  table3DomaFloor.receiveShadow = true;
+  root.add(table3DomaFloor);
+
+  // Thin warm wood threshold strips (見切り板) separating Table ③'s gray doma from the wood floorboards
+  const trimNorth = new THREE.Mesh(new THREE.BoxGeometry(9.1, 0.024, 0.14), warmWoodMat);
+  trimNorth.position.set(5.48, 0.012, 16.98);
+  trimNorth.receiveShadow = true;
+  root.add(trimNorth);
+
+  const trimEastOpening = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.024, 1.12), warmWoodMat);
+  trimEastOpening.position.set(9.98, 0.012, 21.5);
+  trimEastOpening.receiveShadow = true;
+  root.add(trimEastOpening);
+
+  const trimSouthOpening = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.024, 0.14), warmWoodMat);
+  trimSouthOpening.position.set(9.45, 0.012, 22.02);
+  trimSouthOpening.receiveShadow = true;
+  root.add(trimSouthOpening);
 
   // Central corridor & foyer wooden floor (x = 10.5..21.5)
   const corrFloor = new THREE.Mesh(new THREE.PlaneGeometry(11.0, 29.2), corridorFloorMat);

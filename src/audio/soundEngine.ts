@@ -36,6 +36,7 @@ export type SoundEffectKey =
 
 const BGM_VOLUME = 0.32;
 const GET_SE_VOLUME = 0.3;
+const CAT_SE_VOLUME = 0.34;
 const PROC_SE_SCALE = 0.52;
 
 export class SoundEngine {
@@ -44,13 +45,18 @@ export class SoundEngine {
 
   private bgmUrl: string;
   private getSeUrl: string;
+  private catSeUrl: string;
 
   private bgmRawPromise: Promise<ArrayBuffer | null> | null = null;
   private getRawPromise: Promise<ArrayBuffer | null> | null = null;
+  private catRawPromise: Promise<ArrayBuffer | null> | null = null;
   private bgmBuffer: AudioBuffer | null = null;
   private getBuffer: AudioBuffer | null = null;
+  private catBuffer: AudioBuffer | null = null;
   private decodingBgm = false;
   private decodingGet = false;
+  private decodingCat = false;
+  private catLoadFailed = false;
 
   private bgmSource: AudioBufferSourceNode | null = null;
   private bgmGain: GainNode | null = null;
@@ -68,6 +74,7 @@ export class SoundEngine {
     const base = import.meta.env.BASE_URL || './';
     this.bgmUrl = `${base}assets/audio/bgm.mp3?v=2`;
     this.getSeUrl = `${base}assets/audio/get.mp3`;
+    this.catSeUrl = `${base}assets/audio/cat.mp3`;
     // Start fetching audio bytes early (doesn't require user gesture)
     this.preloadRawAssets();
   }
@@ -82,6 +89,20 @@ export class SoundEngine {
       this.getRawPromise = fetch(this.getSeUrl)
         .then((r) => (r.ok ? r.arrayBuffer() : null))
         .catch(() => null);
+    }
+    if (!this.catRawPromise) {
+      this.catRawPromise = fetch(this.catSeUrl)
+        .then((r) => {
+          if (!r.ok) {
+            this.catLoadFailed = true;
+            return null;
+          }
+          return r.arrayBuffer();
+        })
+        .catch(() => {
+          this.catLoadFailed = true;
+          return null;
+        });
     }
   }
 
@@ -160,6 +181,28 @@ export class SoundEngine {
         .catch(() => {})
         .finally(() => {
           this.decodingGet = false;
+        });
+    }
+
+    if (!this.catBuffer && !this.decodingCat && !this.catLoadFailed && this.catRawPromise) {
+      this.decodingCat = true;
+      this.catRawPromise
+        .then((raw) => {
+          if (!raw || !this.ctx) return null;
+          return this.ctx.decodeAudioData(raw.slice(0));
+        })
+        .then((buf) => {
+          if (buf) {
+            this.catBuffer = buf;
+          } else if (this.catLoadFailed) {
+            this.catBuffer = null;
+          }
+        })
+        .catch(() => {
+          this.catLoadFailed = true;
+        })
+        .finally(() => {
+          this.decodingCat = false;
         });
     }
 
@@ -382,6 +425,45 @@ export class SoundEngine {
     el.play().catch(() => {});
   }
 
+  /** Polyphonic playback of public/assets/audio/cat.mp3 with automatic synth fallback */
+  public playCatMeowSe(): void {
+    if (!this.enabled) return;
+    this.unlock();
+
+    if (this.ctx && this.catBuffer) {
+      try {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.catBuffer;
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(CAT_SE_VOLUME, this.ctx.currentTime);
+        src.connect(gain);
+        gain.connect(this.ctx.destination);
+        src.start(0);
+        return;
+      } catch {
+        // Fall through to HTMLAudio / synth fallback
+      }
+    }
+
+    if (!this.catLoadFailed) {
+      const el = new Audio(this.catSeUrl);
+      el.volume = CAT_SE_VOLUME;
+      el.currentTime = 0;
+      el.play().catch(() => {
+        this.playSynthEmoteMeow();
+      });
+      return;
+    }
+
+    this.playSynthEmoteMeow();
+  }
+
+  private playSynthEmoteMeow(): void {
+    if (!this.ctx) return;
+    this.playTone(580, 0.16, 'sine', 0.095, 0.018, 860);
+    window.setTimeout(() => this.playTone(840, 0.22, 'sine', 0.085, 0.012, 620), 115);
+  }
+
   public play(key: SoundEffectKey): void {
     if (!this.enabled) return;
 
@@ -502,9 +584,7 @@ export class SoundEngine {
         });
         break;
       case 'emoteMeow':
-        // Cute friendly "にゃ〜♪" synth
-        this.playTone(580, 0.16, 'sine', 0.095, 0.018, 860);
-        window.setTimeout(() => this.playTone(840, 0.22, 'sine', 0.085, 0.012, 620), 115);
+        this.playCatMeowSe();
         break;
       case 'emotePurr':
         // Warm cozy "ごろごろ💛" gentle harmonic trill
