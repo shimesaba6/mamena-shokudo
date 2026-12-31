@@ -1,5 +1,8 @@
 import type { DailyMenu, SideType } from '../types/game';
 
+/** 実在するまめな食堂のランチ営業時間表記（必要に応じてここ1箇所で調整可能） */
+export const BUSINESS_HOURS_LABEL = '11:30 〜 14:00 ランチ営業';
+
 interface MainCandidate {
   name: string;
   short: string;

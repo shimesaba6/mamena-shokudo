@@ -101,14 +101,15 @@
                   <strong id="title-selected-cat-name">しろねこ</strong>
                 </span>
               </button>
-              <button id="btn-to-menu" class="btn-primary">本日のメニューを確認して開店する</button>
+              <button id="btn-to-menu" class="btn-primary">🍳 ランチ営業へ</button>
+              <button id="btn-to-hangout-solo" class="btn-hangout" type="button">🍵 食堂で過ごす</button>
             </div>
           </div>
 
           <!-- みんなで遊ぶ（最大4人）パネル -->
           <div id="panel-mode-coop" class="hidden">
             <p class="coop-intro">
-              3つの食材を「あいことば」にして、友達と最大4人で協力ホール接客！（1P赤・2P青・3P黄・4P緑／3〜4人時はレジ会計も追加！）
+              3つの食材を「あいことば」にして、友達と最大4人でランチ営業や食堂くつろぎ＆ババ抜き！（3〜4人営業はレジ会計つき）
             </p>
             <div class="coop-role-grid">
               <button id="btn-coop-host" class="coop-role-card" type="button">
@@ -122,11 +123,6 @@
                 <span>友達と同じ食材3つを選んで合流します</span>
               </button>
             </div>
-          </div>
-
-          <div class="title-controls-note">
-            <span>⌨️ WASD / 矢印移動 ＋ Space / Enter アクション</span>
-            <span>🖱️ クリック移動 ／ 📱 スマホ横画面ジョイスティック対応</span>
           </div>
 
           <p id="asset-loading-status" class="loading-status">島ねこたちをお迎え中…</p>
@@ -205,79 +201,104 @@
             <p id="waiting-status-msg" class="lobby-status-msg">お部屋が開きました！同じあいことばを友達に伝えてね</p>
 
             <div class="lobby-actions">
-              <button id="btn-lobby-start" class="btn-primary" type="button">営業スタート！（メニュー確認へ）</button>
+              <button id="btn-lobby-start" class="btn-primary" type="button">🍳 営業スタート（メニューへ）</button>
+              <button id="btn-lobby-hangout" class="btn-hangout" type="button">🍵 みんなで食堂で過ごす</button>
               <button id="btn-lobby-leave" class="btn-secondary" type="button">お部屋を出る</button>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- 本日のメニュー（黒板UI）画面 -->
+      <!-- 本日のメニュー（黒板UI）画面：茶色いおぼん図解＋遊び方モーダルで1画面完結 -->
       <section id="screen-menu" class="screen">
         <div class="chalkboard-wrap">
           <div class="chalkboard">
             <div class="chalkboard-top">
-              <span class="chalk-date">11:30 〜 14:00 ランチ営業</span>
-              <span class="chalk-diff-pill" id="menu-diff-badge">難易度：普通</span>
+              <span class="chalk-date" id="menu-business-hours">11:30 〜 14:00 ランチ営業</span>
+              <div class="chalk-top-right">
+                <span class="chalk-diff-pill" id="menu-diff-badge">難易度：普通</span>
+                <button id="btn-open-howto" class="chalk-howto-btn" type="button">❓ 遊び方はこちら</button>
+              </div>
             </div>
-            <h2 class="chalk-title">本日のまめなランチ</h2>
-            <p class="chalk-sub">大崎下島の恵みたっぷり・日替わり定食</p>
+            <div class="chalk-heading-row">
+              <h2 class="chalk-title">本日のまめなランチ</h2>
+              <p class="chalk-sub">おぼんに揃える3品をチェックしよう🐾</p>
+            </div>
 
             <div class="chalk-menu-grid">
+              <!-- Aランチ：茶色い木のおぼんビジュアル図解 -->
               <div class="chalk-lunch-box lunch-a">
-                <div class="lunch-badge">A ランチ</div>
-                <h3 class="lunch-main" id="menu-a-main">-</h3>
-                <div class="lunch-details">
-                  <div class="lunch-detail-row">
-                    <span class="detail-label">副菜（冷蔵庫）</span>
-                    <span class="detail-val" id="menu-a-side">-</span>
+                <div class="lunch-box-head">
+                  <span class="lunch-badge">A ランチ</span>
+                  <span class="lunch-tray-hint" id="menu-a-tray-tip">小鉢＋スープ＋メイン</span>
+                </div>
+                <div class="wooden-tray-diagram" aria-label="Aランチのおぼん構成">
+                  <div class="tray-dish-row">
+                    <div class="tray-item tray-side-item">
+                      <div class="tray-svg-slot" id="menu-a-side-svg"></div>
+                      <div class="tray-item-text">
+                        <strong id="menu-a-side">-</strong>
+                        <span class="tray-source-tag" id="menu-a-side-src">❄️ 冷蔵庫</span>
+                      </div>
+                    </div>
+                    <div class="tray-item tray-soup-item">
+                      <div class="tray-svg-slot" id="menu-a-soup-svg"></div>
+                      <div class="tray-item-text">
+                        <strong id="menu-a-soup">-</strong>
+                        <span class="tray-source-tag">🍲 上側調理台の鍋</span>
+                      </div>
+                    </div>
                   </div>
-                  <div class="lunch-detail-row" id="menu-a-dressing-row">
-                    <span class="detail-label">仕上げ</span>
-                    <span class="detail-tag dressing-tag">🥗 調理台でドレッシングかけ</span>
+                  <div class="tray-item tray-main-item">
+                    <div class="tray-svg-slot tray-main-svg" id="menu-a-main-svg"></div>
+                    <div class="tray-item-text">
+                      <strong id="menu-a-main">-</strong>
+                      <span class="tray-source-tag">🍳 料理長が調理</span>
+                    </div>
                   </div>
                 </div>
               </div>
 
+              <!-- Bランチ：茶色い木のおぼんビジュアル図解 -->
               <div class="chalk-lunch-box lunch-b">
-                <div class="lunch-badge">B ランチ</div>
-                <h3 class="lunch-main" id="menu-b-main">-</h3>
-                <div class="lunch-details">
-                  <div class="lunch-detail-row">
-                    <span class="detail-label">副菜（冷蔵庫）</span>
-                    <span class="detail-val" id="menu-b-side">-</span>
+                <div class="lunch-box-head">
+                  <span class="lunch-badge">B ランチ</span>
+                  <span class="lunch-tray-hint" id="menu-b-tray-tip">サラダ(ドレ)＋スープ＋メイン</span>
+                </div>
+                <div class="wooden-tray-diagram" aria-label="Bランチのおぼん構成">
+                  <div class="tray-dish-row">
+                    <div class="tray-item tray-side-item">
+                      <div class="tray-svg-slot" id="menu-b-side-svg"></div>
+                      <div class="tray-item-text">
+                        <strong id="menu-b-side">-</strong>
+                        <span class="tray-source-tag" id="menu-b-side-src">❄️ 冷蔵庫→調理台ドレ</span>
+                      </div>
+                    </div>
+                    <div class="tray-item tray-soup-item">
+                      <div class="tray-svg-slot" id="menu-b-soup-svg"></div>
+                      <div class="tray-item-text">
+                        <strong id="menu-b-soup">-</strong>
+                        <span class="tray-source-tag">🍲 上側調理台の鍋</span>
+                      </div>
+                    </div>
                   </div>
-                  <div class="lunch-detail-row" id="menu-b-dressing-row">
-                    <span class="detail-label">仕上げ</span>
-                    <span class="detail-tag dressing-tag">🥗 調理台でドレッシングかけ</span>
+                  <div class="tray-item tray-main-item">
+                    <div class="tray-svg-slot tray-main-svg" id="menu-b-main-svg"></div>
+                    <div class="tray-item-text">
+                      <strong id="menu-b-main">-</strong>
+                      <span class="tray-source-tag">🍳 料理長が調理</span>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-
-            <div class="chalk-soup-bar">
-              <span class="soup-icon">🍲</span>
-              <span class="soup-label">本日のスープ（共通・上側調理台のスープ鍋）：</span>
-              <strong id="menu-soup-name">-</strong>
-            </div>
-
-            <div class="chalk-flow-summary">
-              <div class="flow-step">① 本棚でお茶を注いで提供</div>
-              <div class="flow-arrow">→</div>
-              <div class="flow-step">② 注文を聞いて料理長へ伝達</div>
-              <div class="flow-arrow">→</div>
-              <div class="flow-step">③ 調理台でおぼん・副菜・スープ準備</div>
-              <div class="flow-arrow">→</div>
-              <div class="flow-step">④ 料理長がメインをのせたら配膳！</div>
-              <div class="flow-arrow">→</div>
-              <div class="flow-step">⑤ 食後の食器回収→洗い場→食器戸棚</div>
             </div>
 
             <div id="menu-register-rule-note" class="chalk-register-note hidden">
-              💰 3〜4人営業特別ルール：料理長は調理に専念！レジ窓でお客さんのセリフを聞いて <strong>500円（地元住民）</strong>／<strong>800円（通常）</strong> をお会計してね
+              💰 3〜4人営業特別ルール：レジ窓でセリフを聞いて <strong>500円（地元住民）</strong>／<strong>800円（通常）</strong> をお会計してね
             </div>
 
             <div class="chalk-actions" id="chalk-host-actions">
+              <button id="btn-back-from-menu" class="btn-ghost chalk-back-btn" type="button">← 戻る</button>
               <button id="btn-reroll-menu" class="btn-secondary">別のメニューにする</button>
               <button id="btn-start-game" class="btn-primary">のれんを出して営業スタート！</button>
             </div>
@@ -294,13 +315,25 @@
           <canvas id="game-canvas"></canvas>
           <canvas id="overlay-canvas"></canvas>
 
-          <!-- 左上：大きくて見やすいオーバークック風 進行中注文伝票 -->
+          <!-- 左上：大きくて見やすいオーバークック風 進行中注文伝票（営業中のみ） -->
           <div id="hud-tickets" class="hud-tickets"></div>
+
+          <!-- 左上：過ごすモード専用 控えめくつろぎバッジ -->
+          <div id="hud-hangout-pill" class="hud-hangout-pill hidden">
+            <span>🍵</span>
+            <strong>まめな食堂でくつろぎ中</strong>
+          </div>
 
           <!-- 中央上：のんびり島内放送テロップ（放送中のみふわっと表示） -->
           <div id="island-broadcast-bar" class="island-broadcast-bar hidden" role="status" aria-live="polite">
             <span class="ib-icon">📢</span>
             <span id="island-broadcast-text" class="ib-text"></span>
+          </div>
+
+          <!-- マルチ過ごすモード：他の猫からのババ抜きお誘いバナー -->
+          <div id="babanuki-invite-banner" class="babanuki-invite-banner hidden">
+            <span id="babanuki-invite-text">🃏 テーブルでババ抜きしよう！</span>
+            <button id="btn-join-babanuki" class="btn-baba-join" type="button">🃏 参加する</button>
           </div>
 
           <!-- 右上：時計＆スコア 最小丸角バッジ＋操作アイコン＋控えめ天気バッジ -->
@@ -332,6 +365,8 @@
                 <button id="btn-fullscreen-play" class="hud-circle-btn" title="全画面表示の切り替え">⛶</button>
                 <button class="hud-circle-btn btn-exit-virtual-landscape hidden" type="button" title="仮想横向きを解除">🔄</button>
                 <button id="btn-pause" class="hud-circle-btn" title="一時停止">⏸</button>
+                <button id="btn-hangout-to-shift" class="hud-pill-btn hidden" type="button" title="ランチ営業へ切り替える">🍳 営業へ</button>
+                <button id="btn-hangout-title" class="hud-pill-btn hud-pill-ghost hidden" type="button" title="タイトルへ戻る">🏠 タイトル</button>
               </div>
             </div>
             <div id="hud-weather-badge" class="hud-weather-badge">☀ 晴れ（冬）</div>
@@ -345,12 +380,64 @@
             <div class="mp-soup">🍲 <span id="hud-menu-soup">-</span></div>
           </div>
 
-          <!-- 下部中央：持ち物小バッジ ＋ 近接時のみ現れるコンテキストガイドピル -->
+          <!-- 下部中央：持ち物小バッジ ＋ 近接時のみ現れるコンテキストガイドピル ＋ 着席時ババ抜きバー -->
           <div class="hud-bottom-center" id="hud-bottom-center">
+            <div id="hangout-seat-bar" class="hangout-seat-bar hidden">
+              <button id="btn-open-babanuki" class="btn-seat-baba" type="button">🃏 ババ抜きを広げる</button>
+              <button id="btn-hangout-standup" class="btn-seat-stand" type="button">🚶 席を立つ</button>
+            </div>
             <div id="hud-action-pill" class="hud-action-pill hidden"></div>
             <div id="hud-carry-pill" class="hud-carry-pill">
               <span id="hud-carry-emoji">🐾</span>
               <span id="hud-carry-text">てぶら</span>
+            </div>
+          </div>
+
+          <!-- 過ごすモード限定：ほのぼの「まめなババ抜き」木目テーブルオーバーレイ（スマホ横持ち1画面完結） -->
+          <div id="babanuki-modal" class="babanuki-modal hidden" role="dialog" aria-label="まめなババ抜き">
+            <div class="baba-tabletop">
+              <div class="baba-head">
+                <div class="baba-head-left">
+                  <strong id="babanuki-table-title">🃏 まめなババ抜き</strong>
+                  <span id="babanuki-event-log" class="baba-event-log">みんなで楽しくカードを引こう♪</span>
+                </div>
+                <button id="btn-babanuki-leave" class="baba-leave-btn" type="button">🚪 席を立つ／やめる</button>
+              </div>
+
+              <!-- 招待待機フェーズ（マルチプレイ時） -->
+              <div id="babanuki-phase-invite" class="baba-phase-invite hidden">
+                <p class="baba-invite-msg">同じテーブルに集まった猫ちゃんたちでババ抜きを始めようにゃ♪</p>
+                <div id="babanuki-invite-members" class="baba-invite-members"></div>
+                <div class="baba-invite-actions">
+                  <button id="btn-babanuki-start-now" class="btn-primary btn-sm" type="button">🃏 島ねこも呼んでスタート！</button>
+                </div>
+              </div>
+
+              <!-- プレイ中フェーズ -->
+              <div id="babanuki-phase-playing" class="baba-phase-playing hidden">
+                <div id="babanuki-turn-banner" class="baba-turn-banner"></div>
+                <div id="babanuki-opponents" class="baba-opponents"></div>
+                <div class="baba-my-area">
+                  <div id="babanuki-my-hand-count" class="baba-my-hand-count">あなたの手札</div>
+                  <div id="babanuki-my-hand" class="baba-my-hand"></div>
+                </div>
+              </div>
+
+              <!-- ほのぼの決着フェーズ（勝ち負けなし！） -->
+              <div id="babanuki-phase-finished" class="baba-phase-finished hidden">
+                <div class="baba-finish-card">
+                  <canvas id="babanuki-finish-cat" width="84" height="84"></canvas>
+                  <div class="baba-finish-copy">
+                    <div id="babanuki-finish-name" class="baba-finish-name">島ねこ が</div>
+                    <div id="babanuki-finish-msg" class="baba-finish-msg">💤 今日ののんびり担当になったにゃ！（おつかれさま〜）</div>
+                    <p class="baba-finish-sub">👏 みんな拍手〜！鳴き声ボタンでおつかれさまを伝え合おう♪</p>
+                  </div>
+                </div>
+                <div class="baba-finish-actions">
+                  <button id="btn-babanuki-again" class="btn-primary btn-sm" type="button">🃏 もう1回あそぶ</button>
+                  <button id="btn-babanuki-done" class="btn-secondary btn-sm" type="button">🍵 食堂へ戻る</button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -425,6 +512,9 @@
               <span class="makanai-sub">〜 本日のランチ営業おつかれさまにゃ！ 〜</span>
             </div>
             <div class="makanai-bottom-right">
+              <button id="btn-makanai-hangout" class="btn-makanai-hangout" type="button">
+                🍵 このまま食堂で過ごす
+              </button>
               <button id="btn-skip-makanai" class="btn-skip-makanai" type="button">
                 リザルトへ進む ▶
               </button>
@@ -505,6 +595,7 @@
 
               <div class="result-actions" id="result-actions-row">
                 <button id="btn-retry" class="btn-primary">もう一度遊ぶ</button>
+                <button id="btn-result-hangout" class="btn-hangout btn-sm-res" type="button">🍵 食堂で少し過ごす</button>
                 <button id="btn-result-lobby" class="btn-secondary hidden">ロビーへ戻る</button>
                 <button id="btn-back-title" class="btn-secondary">タイトルへ戻る</button>
               </div>
@@ -522,6 +613,7 @@
             <div class="awards-footer">
               <div class="result-actions awards-actions">
                 <button id="btn-retry-2" class="btn-primary">もう一度遊ぶ</button>
+                <button id="btn-result-hangout-2" class="btn-hangout btn-sm-res" type="button">🍵 食堂で少し過ごす</button>
                 <button id="btn-result-lobby-2" class="btn-secondary hidden">ロビーへ戻る</button>
                 <button id="btn-back-title-2" class="btn-secondary">タイトルへ戻る</button>
               </div>
@@ -556,6 +648,63 @@
           </div>
         </div>
       </div>
+      <!-- 遊び方モーダル（「本日のまめなランチ」黒板の❓ボタンから1画面表示） -->
+      <div id="howto-modal" class="cat-picker-modal hidden" role="dialog" aria-label="ランチ営業の遊び方">
+        <div class="howto-dialog">
+          <div class="cat-picker-head">
+            <div class="cat-picker-title-group">
+              <h3>❓ まめな食堂・接客の遊び方</h3>
+              <span class="cat-picker-sub">左下のスティックで移動・右下のボタンでアクション！（タップ移動もOK）</span>
+            </div>
+            <button id="btn-close-howto" class="reg-close-btn" type="button" aria-label="閉じる">✕ 閉じる</button>
+          </div>
+          <div class="howto-steps-grid">
+            <div class="howto-step-card">
+              <span class="hs-num">①</span>
+              <div class="hs-body">
+                <strong>🍵 お茶を注いで提供</strong>
+                <p>ホールの本棚（2か所）からお茶を注ぎ、席についたお客さんへ届けよう。</p>
+              </div>
+            </div>
+            <div class="howto-step-card">
+              <span class="hs-num">②</span>
+              <div class="hs-body">
+                <strong>✋ 注文を聞いて料理長へ</strong>
+                <p>お茶を飲んだらA/Bランチを注文！厨房の料理長へ伝えると調理開始。</p>
+              </div>
+            </div>
+            <div class="howto-step-card">
+              <span class="hs-num">③</span>
+              <div class="hs-body">
+                <strong>🪵 おぼんに副菜・スープ準備</strong>
+                <p>調理台におぼんを置き、冷蔵庫からサラダ（調理台でドレッシング）or小鉢＋上側調理台の鍋からスープを揃えよう。</p>
+              </div>
+            </div>
+            <div class="howto-step-card">
+              <span class="hs-num">④</span>
+              <div class="hs-body">
+                <strong>🍱 メインがのったら配膳！</strong>
+                <p>料理長がメインをのせたら完成！お客さんへ届けよう（寝たり遊んでいたら優しく声かけ）。</p>
+              </div>
+            </div>
+            <div class="howto-step-card">
+              <span class="hs-num">⑤</span>
+              <div class="hs-body">
+                <strong>🧼 食後の片付け＆洗い物</strong>
+                <p>食べ終わった食器を回収→洗い場で洗う→西側のステンレス戸棚へ戻してピカピカ！</p>
+              </div>
+            </div>
+            <div class="howto-step-card howto-tip-card">
+              <span class="hs-num">💰</span>
+              <div class="hs-body">
+                <strong>3〜4人協力時の特別ルール</strong>
+                <p>レジ窓でセリフを聞いて「地元住民500円／通常800円」をお会計！間違えても優しく教えてくれるにゃ♪</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- キャラクター変更ポップアップ（全12種の島ねこ・1画面完結コンパクト設計） -->
       <div id="cat-picker-modal" class="cat-picker-modal hidden" role="dialog" aria-label="キャラクター選択">
         <div class="cat-picker-dialog">

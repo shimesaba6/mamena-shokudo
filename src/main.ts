@@ -32,6 +32,7 @@ import type {
   PlayerSlot,
   ScreenId,
 } from './types/game';
+import { BabanukiUiController } from './ui/babanukiUi';
 import { TouchControls } from './ui/touchControls';
 import { UIController } from './ui/uiController';
 
@@ -246,6 +247,57 @@ async function bootstrap(): Promise<void> {
     ui.showResult(result, role, isCoop, rankOutcome);
   };
 
+  const babanukiUi = new BabanukiUiController({
+    onOpen: () => {
+      sound.unlock();
+      if (net.role === 'guest') {
+        net.sendGuestBabanukiOpen();
+      } else {
+        engine.openBabanuki(1);
+      }
+    },
+    onJoin: () => {
+      sound.unlock();
+      if (net.role === 'guest') {
+        net.sendGuestBabanukiJoin();
+      } else {
+        engine.joinBabanuki(1);
+      }
+    },
+    onStartNow: () => {
+      sound.unlock();
+      if (net.role === 'guest') {
+        net.sendGuestBabanukiStartNow();
+      } else {
+        engine.startBabanukiNow(1);
+      }
+    },
+    onDrawCard: (cardIndex) => {
+      sound.unlock();
+      if (net.role === 'guest') {
+        net.sendGuestBabanukiDraw(cardIndex);
+      } else {
+        engine.drawBabanukiCard(1, cardIndex);
+      }
+    },
+    onLeave: () => {
+      sound.unlock();
+      if (net.role === 'guest') {
+        net.sendGuestBabanukiLeave();
+      } else {
+        engine.leaveBabanuki(1);
+      }
+    },
+    onStandUp: () => {
+      sound.unlock();
+      if (net.role === 'guest') {
+        net.sendGuestStandUp();
+      } else {
+        engine.standUpSlot(1);
+      }
+    },
+  });
+
   // ---- PeerJS Multiplayer Manager ----
   const net = new MultiplayerManager({
     onStatus: (text, isError) => {
@@ -288,12 +340,40 @@ async function bootstrap(): Promise<void> {
       ui.updateBroadcastBar(null);
       ui.updateMakanaiUi(false, 'guest', 0);
       ui.updateMenuBoard(menu, difficulty);
+      ui.setPlayModeUi('shift', 'guest');
+      babanukiUi.reset();
       renderer3D.resetForNewShift();
       currentScreen = 'play';
       ui.showScreen('play');
       ui.setPauseVisible(false);
       requestAnimationFrame(syncStageSize);
       ui.showToast(`☀️ 営業スタート！あなたは ${net.mySlot}P だにゃ♪`);
+    },
+    onStartHangout: (playerCount) => {
+      sound.unlock();
+      sound.play('get');
+      sound.startBgm();
+      ui.closeCatPicker();
+      ui.closeRankingModal();
+      ui.closeHowtoModal();
+      resultShownForShift = false;
+      latestGuestNetState = null;
+      lastGuestSeq = 0;
+      guestKeysHeld.clear();
+      guestAnalogX = 0;
+      guestAnalogY = 0;
+      ui.clearOrderTickets();
+      ui.updateRegisterPanel(null, net.mySlot);
+      ui.updateBroadcastBar(null);
+      ui.updateMakanaiUi(false, 'guest', 0);
+      ui.setPlayModeUi('hangout', 'guest');
+      babanukiUi.reset();
+      renderer3D.resetForNewShift();
+      currentScreen = 'play';
+      ui.showScreen('play');
+      ui.setPauseVisible(false);
+      requestAnimationFrame(syncStageSize);
+      ui.showToast(`🍵 みんなでまめな食堂くつろぎタイム！（${playerCount}人・あなたは ${net.mySlot}P）`);
     },
     onWorldState: (state) => {
       // Fail-safe result transition from periodic snapshot (guards against dropped one-shot game_result!)
@@ -345,6 +425,24 @@ async function bootstrap(): Promise<void> {
     },
     onGuestEmote: (slot, kind) => {
       engine.triggerPlayerEmote(slot, kind);
+    },
+    onGuestBabanukiOpen: (slot) => {
+      engine.openBabanuki(slot);
+    },
+    onGuestBabanukiJoin: (slot) => {
+      engine.joinBabanuki(slot);
+    },
+    onGuestBabanukiStartNow: (slot) => {
+      engine.startBabanukiNow(slot);
+    },
+    onGuestBabanukiDraw: (slot, cardIndex) => {
+      engine.drawBabanukiCard(slot, cardIndex);
+    },
+    onGuestBabanukiLeave: (slot) => {
+      engine.leaveBabanuki(slot);
+    },
+    onGuestStandUp: (slot) => {
+      engine.standUpSlot(slot);
     },
     onGuestDisconnected: (slot) => {
       if (currentScreen === 'play' && !engine.finished) {
@@ -577,6 +675,112 @@ async function bootstrap(): Promise<void> {
     ui.showScreen('menu');
   });
 
+  /** Start "まめな食堂で過ごすモード" (Solo OR Host Co-op 1..4P!) */
+  const startHangoutGameplay = () => {
+    if (net.role === 'guest') return;
+    sound.unlock();
+    sound.play('get');
+    sound.startBgm();
+
+    if (touchControls.isTouchActive() && supportsFullscreenApi() && !isFullscreenActive()) {
+      void enterFullscreen();
+    }
+
+    userPaused = false;
+    resultShownForShift = false;
+    ui.closeCatPicker();
+    ui.closeRankingModal();
+    ui.closeHowtoModal();
+    ui.clearOrderTickets();
+    ui.updateRegisterPanel(null, 1);
+    ui.updateBroadcastBar(null);
+    ui.updateMakanaiUi(false, net.role, 0);
+    ui.setPlayModeUi('hangout', net.role);
+    babanukiUi.reset();
+
+    engine.setEnvironment(localEnvironment);
+    renderer3D.setEnvironment(localEnvironment);
+    ui.updateWeatherBadges(localEnvironment);
+    sound.setRainAmbient(localEnvironment.weather === 'rainy');
+
+    const activeSlots = net.getActiveSlots();
+    const slotCatIds = net.role === 'host' ? net.getSlotCatIds() : { 1: selectedCatId };
+    engine.startHangout(currentMenu, activeSlots, slotCatIds);
+    if (touchControls.isPortraitBlocked()) {
+      engine.setPaused(true);
+    }
+    renderer3D.resetForNewShift();
+
+    if (net.role === 'host') {
+      net.broadcastStartHangout();
+    }
+
+    currentScreen = 'play';
+    ui.showScreen('play');
+    ui.setPauseVisible(false);
+    requestAnimationFrame(syncStageSize);
+    ui.showToast(
+      activeSlots.length > 1
+        ? `🍵 みんなでまめな食堂で過ごそう！（${activeSlots.length}人）お茶・みかん・ババ抜きが楽しめるよ♪`
+        : '🍵 まめな食堂でくつろぎタイム！椅子に座ってお茶・みかん・ババ抜きを楽しもう♪'
+    );
+  };
+
+  document.getElementById('btn-lobby-hangout')?.addEventListener('click', () => {
+    if (net.role !== 'host') return;
+    startHangoutGameplay();
+  });
+
+  document.getElementById('btn-to-hangout-solo')?.addEventListener('click', () => {
+    net.leaveRoom();
+    startHangoutGameplay();
+  });
+
+  document.getElementById('btn-makanai-hangout')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (net.role === 'guest') return;
+    startHangoutGameplay();
+  });
+
+  document.getElementById('btn-result-hangout')?.addEventListener('click', () => {
+    if (net.role === 'guest') return;
+    startHangoutGameplay();
+  });
+  document.getElementById('btn-result-hangout-2')?.addEventListener('click', () => {
+    if (net.role === 'guest') return;
+    startHangoutGameplay();
+  });
+
+  document.getElementById('btn-back-from-menu')?.addEventListener('click', () => {
+    if (net.role === 'guest') return;
+    sound.play('orderPop');
+    ui.closeHowtoModal();
+    if (net.role === 'host') {
+      net.broadcastReturnLobby();
+      currentScreen = 'lobby';
+      ui.showScreen('lobby');
+    } else {
+      currentScreen = 'title';
+      ui.showScreen('title');
+    }
+  });
+
+  document.getElementById('btn-hangout-to-shift')?.addEventListener('click', () => {
+    if (net.role === 'guest') return;
+    sound.unlock();
+    sound.play('orderPop');
+    sound.stopBgm();
+    babanukiUi.reset();
+    currentMenu = generateDailyMenu();
+    ui.updateMenuBoard(currentMenu, selectedDifficulty);
+    ui.setMenuRoleMode(net.role, net.getActiveSlots().length);
+    if (net.role === 'host') {
+      net.broadcastStartMenu(currentMenu, selectedDifficulty);
+    }
+    currentScreen = 'menu';
+    ui.showScreen('menu');
+  });
+
   const leaveLobbyToTitle = () => {
     sound.stopBgm();
     net.leaveRoom();
@@ -635,10 +839,13 @@ async function bootstrap(): Promise<void> {
     resultShownForShift = false;
     ui.closeCatPicker();
     ui.closeRankingModal();
+    ui.closeHowtoModal();
     ui.clearOrderTickets();
     ui.updateRegisterPanel(null, 1);
     ui.updateBroadcastBar(null);
     ui.updateMakanaiUi(false, net.role, 0);
+    ui.setPlayModeUi('shift', net.role);
+    babanukiUi.reset();
     ui.updateMenuBoard(currentMenu, selectedDifficulty);
     engine.setEnvironment(localEnvironment);
     renderer3D.setEnvironment(localEnvironment);
@@ -704,6 +911,8 @@ async function bootstrap(): Promise<void> {
     ui.updateRegisterPanel(null, net.mySlot);
     ui.updateBroadcastBar(null);
     ui.updateMakanaiUi(false, 'solo', 0);
+    ui.setPlayModeUi('shift', 'solo');
+    babanukiUi.reset();
     ui.updateWeatherBadges(localEnvironment);
     net.leaveRoom();
     engine.setPaused(true);
@@ -719,6 +928,7 @@ async function bootstrap(): Promise<void> {
   document.getElementById('btn-back-title')?.addEventListener('click', backToTitle);
   document.getElementById('btn-back-title-2')?.addEventListener('click', backToTitle);
   document.getElementById('btn-quit-title')?.addEventListener('click', backToTitle);
+  document.getElementById('btn-hangout-title')?.addEventListener('click', backToTitle);
 
   // Top-right play HUD buttons
   document.getElementById('btn-peek-menu')?.addEventListener('click', () => {
@@ -859,6 +1069,11 @@ async function bootstrap(): Promise<void> {
 
   // Keyboard controls (Solo, Host, AND Guest!)
   window.addEventListener('keydown', (e) => {
+    if (ui.isHowtoModalOpen() && e.code === 'Escape') {
+      e.preventDefault();
+      ui.closeHowtoModal();
+      return;
+    }
     if (ui.isRankingModalOpen() && e.code === 'Escape') {
       e.preventDefault();
       ui.closeRankingModal();
@@ -870,6 +1085,16 @@ async function bootstrap(): Promise<void> {
       return;
     }
     if (currentScreen !== 'play') return;
+
+    if (babanukiUi.isOverlayOpen() && e.code === 'Escape') {
+      e.preventDefault();
+      if (net.role === 'guest') {
+        net.sendGuestBabanukiLeave();
+      } else {
+        engine.leaveBabanuki(1);
+      }
+      return;
+    }
 
     // Register panel keyboard shortcuts when local player has register open
     if (isLocalRegisterOpen()) {
@@ -1020,6 +1245,9 @@ async function bootstrap(): Promise<void> {
       emote: np.emote ?? null,
       emoteCooldown: 0,
       footstepAccum: 0,
+      seated: np.seated ?? null,
+      speechText: np.speechText ?? null,
+      speechTimer: np.speechText ? 1 : 0,
     }));
     const localPlayer =
       players.find((p) => p.slot === localSlot) ??
@@ -1045,6 +1273,9 @@ async function bootstrap(): Promise<void> {
         emote: null,
         emoteCooldown: 0,
         footstepAccum: 0,
+        seated: null,
+        speechText: null,
+        speechTimer: 0,
       };
 
     const chef: ChefEntity = {
@@ -1096,6 +1327,7 @@ async function bootstrap(): Promise<void> {
     metrics.totalSalesYen = st.totalSalesYen;
 
     return {
+      mode: st.mode ?? 'shift',
       phase: st.phase,
       elapsedSec: st.elapsedSec,
       remainingSec: st.remainingSec,
@@ -1110,6 +1342,7 @@ async function bootstrap(): Promise<void> {
       neighborVisitor: st.neighborVisitor ?? null,
       placedGifts: st.placedGifts ?? [],
       activeBroadcast: st.activeBroadcast ?? null,
+      hangout: st.hangout ?? null,
       player: localPlayer,
       players,
       chef,
@@ -1179,6 +1412,13 @@ async function bootstrap(): Promise<void> {
               'guest',
               guestSnap.makanaiRemainingSec
             );
+            babanukiUi.update(
+              guestSnap.mode === 'hangout',
+              guestSnap.hangout?.babanuki ?? null,
+              guestSnap.player,
+              guestSnap.players,
+              net.mySlot
+            );
             touchControls.updateActionHint(guestSnap.activeHint, Boolean(guestSnap.player.busyAction));
           }
         }
@@ -1189,12 +1429,19 @@ async function bootstrap(): Promise<void> {
         const projected = renderer3D.render(dt, ts / 1000, snap, 1, false);
         overlay.render(projected, ts / 1000);
 
-        // Broadcast Host state to Guests at ~19–20Hz (compact JSON + bufferedAmount backpressure, smooth 60fps Lerp on Guests)
+        // Broadcast Host state to Guests at ~19–20Hz (per-slot private Babanuki hands in Hangout mode!)
         if (net.role === 'host') {
           netBroadcastAccum += dt;
           if (netBroadcastAccum >= 0.052) {
             netBroadcastAccum = 0;
-            net.broadcastWorldState(engine.buildNetSnapshot());
+            const guestSlots = net.getActiveSlots().filter((s) => s !== 1);
+            if (guestSlots.length > 0) {
+              if (engine.mode === 'hangout') {
+                net.broadcastWorldStatesPerSlot(engine.buildNetSnapshotsForSlots(guestSlots));
+              } else {
+                net.broadcastWorldState(engine.buildNetSnapshot());
+              }
+            }
           }
         }
 
@@ -1205,6 +1452,13 @@ async function bootstrap(): Promise<void> {
           ui.updateRegisterPanel(snap.registerSession, 1);
           ui.updateBroadcastBar(snap.activeBroadcast);
           ui.updateMakanaiUi(snap.phase === 'makanai', net.role, snap.makanaiRemainingSec);
+          babanukiUi.update(
+            snap.mode === 'hangout',
+            snap.hangout?.babanuki ?? null,
+            snap.player,
+            snap.players,
+            1
+          );
           touchControls.updateActionHint(snap.activeHint, Boolean(snap.player.busyAction));
         }
       }

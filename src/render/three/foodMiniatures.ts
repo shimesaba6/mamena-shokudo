@@ -181,6 +181,75 @@ export function createCleanDishesMesh(): THREE.Group {
   return g;
 }
 
+/** 島みかん（皮むき段階 0→1→2 が3Dで分かるミニチュア） */
+export function createMikanCarryMesh(peelStage: 0 | 1 | 2): THREE.Group {
+  const g = new THREE.Group();
+  const skinMat = new THREE.MeshStandardMaterial({ color: '#f28518', roughness: 0.45 });
+  const pulpMat = new THREE.MeshStandardMaterial({ color: '#ffb53d', roughness: 0.35 });
+  const pithMat = new THREE.MeshStandardMaterial({ color: '#fff3d6', roughness: 0.7 });
+  const leafMat = new THREE.MeshStandardMaterial({ color: '#4c8f3a', roughness: 0.6 });
+
+  const body = new THREE.Mesh(
+    new THREE.SphereGeometry(0.16, 14, 12),
+    peelStage === 2 ? pulpMat : skinMat
+  );
+  body.scale.set(1.08, 0.88, 1.08);
+  body.position.y = 0.15;
+  body.castShadow = true;
+  g.add(body);
+
+  if (peelStage === 0) {
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.05, 6), leafMat);
+    stem.position.y = 0.29;
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.015, 0.05), leafMat);
+    leaf.position.set(0.06, 0.3, 0);
+    leaf.rotation.z = 0.28;
+    g.add(stem, leaf);
+  } else {
+    // White pith ring & splayed orange peel petals
+    const petals = peelStage === 1 ? 2 : 4;
+    for (let i = 0; i < petals; i++) {
+      const ang = (i / petals) * Math.PI * 2 + 0.4;
+      const petal = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.03, 0.15), skinMat);
+      petal.position.set(Math.cos(ang) * 0.15, 0.09, Math.sin(ang) * 0.15);
+      petal.rotation.y = -ang;
+      petal.rotation.x = 0.55;
+      g.add(petal);
+    }
+    const pith = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), pithMat);
+    pith.scale.set(1, 0.6, 1);
+    pith.position.y = 0.23;
+    g.add(pith);
+  }
+  return g;
+}
+
+/** 食べ終わったあとにテーブルにちょこんと並ぶ小さなみかんの皮 */
+export function createMikanPeelClusterMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const outerMat = new THREE.MeshStandardMaterial({ color: '#f08218', roughness: 0.55 });
+  const innerMat = new THREE.MeshStandardMaterial({ color: '#faebd2', roughness: 0.78 });
+  const pieces: [number, number, number, number][] = [
+    [-0.08, 0.02, -0.04, 0.4],
+    [0.07, 0.02, -0.03, -0.7],
+    [0.0, 0.025, 0.07, 1.3],
+    [0.11, 0.02, 0.05, 2.1],
+  ];
+  for (const [x, y, z, ry] of pieces) {
+    const p = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.022, 0.06), outerMat);
+    p.position.set(x, y, z);
+    p.rotation.y = ry;
+    p.rotation.z = 0.24;
+    p.castShadow = true;
+    const inner = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.012, 0.045), innerMat);
+    inner.position.set(x, y + 0.012, z);
+    inner.rotation.y = ry;
+    inner.rotation.z = 0.24;
+    g.add(p, inner);
+  }
+  return g;
+}
+
 /** 調理台や配膳テーブルに置くフルミニチュアおぼん */
 export function createTrayVisual(): TrayVisualGroup {
   const root = new THREE.Group();
@@ -319,6 +388,11 @@ export function buildCarryPropGroup(carry: PlayerCarryItem, menu: DailyMenu): TH
       const g = createTeacupMesh();
       g.scale.setScalar(1.45);
       return g;
+    }
+    case 'mikan': {
+      const m = createMikanCarryMesh(carry.peelStage);
+      m.scale.setScalar(1.3);
+      return m;
     }
     case 'side': {
       if (carry.sideType === 'salad') {

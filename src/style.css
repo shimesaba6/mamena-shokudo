@@ -3854,3 +3854,1264 @@ body.virtual-landscape-body {
   font-size: 12px;
   padding: 7px 14px;
 }
+
+/* =====================================================================
+   Phase 2: Title Cleanup, Chalkboard Wooden Tray UI, How-To Modal,
+            Hangout Mode ("まめな食堂で過ごすモード") & Babanuki UI
+   ===================================================================== */
+
+/* Matcha-green Hangout Mode button */
+.btn-hangout {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 15px;
+  font-weight: 800;
+  color: #fffdf7;
+  background: linear-gradient(180deg, #5e9453 0%, #427039 100%);
+  border: 2px solid #cbe6bd;
+  border-radius: 999px;
+  padding: 11px 20px;
+  cursor: pointer;
+  box-shadow: 0 4px 0 #2b4d24, 0 8px 18px rgba(42, 68, 34, 0.22);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  white-space: nowrap;
+}
+
+.btn-hangout:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 0 #2b4d24, 0 10px 20px rgba(42, 68, 34, 0.26);
+}
+
+.btn-hangout:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #2b4d24;
+}
+
+.btn-hangout:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.title-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+  margin-bottom: 4px;
+}
+
+.makanai-bottom-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-makanai-hangout {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 13px;
+  font-weight: 900;
+  color: #fffdf7;
+  background: linear-gradient(180deg, #5e9453 0%, #427039 100%);
+  border: 2.5px solid #e7f7df;
+  border-radius: 999px;
+  padding: 9px 16px;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(32, 54, 24, 0.32);
+  transition: transform 0.1s ease;
+}
+
+.btn-makanai-hangout:hover {
+  transform: translateY(-1px);
+}
+
+.btn-makanai-hangout.hidden {
+  display: none;
+}
+
+.btn-sm-res {
+  padding: 9px 15px;
+  font-size: 13px;
+}
+
+/* ---- Chalkboard Wooden Tray Visual Diagram & How-To Modal ---- */
+.chalk-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chalk-howto-btn {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  color: #4b2d18;
+  background: linear-gradient(180deg, #fff5d6 0%, #f5df9c 100%);
+  border: 2px solid #d4a64a;
+  border-radius: 999px;
+  padding: 4px 12px;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  transition: transform 0.12s ease;
+}
+
+.chalk-howto-btn:hover {
+  transform: translateY(-1px);
+}
+
+.chalk-heading-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.chalk-heading-row .chalk-sub {
+  margin-bottom: 0;
+}
+
+.lunch-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.lunch-box-head .lunch-badge {
+  margin-bottom: 0;
+}
+
+.lunch-tray-hint {
+  font-size: 11px;
+  font-weight: 700;
+  color: #dcebd7;
+}
+
+/* Brown Wooden Tray Visual Diagram (茶色い木のおぼん) */
+.wooden-tray-diagram {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 232, 195, 0.04) 0px,
+      rgba(255, 232, 195, 0.04) 14px,
+      rgba(55, 28, 8, 0.05) 14px,
+      rgba(55, 28, 8, 0.05) 28px
+    ),
+    linear-gradient(160deg, #b37947 0%, #966033 52%, #7d4d25 100%);
+  border: 4px solid #593315;
+  border-radius: 16px;
+  padding: 10px;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 224, 178, 0.35),
+    inset 0 -3px 6px rgba(45, 22, 8, 0.45),
+    0 6px 14px rgba(15, 24, 18, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tray-dish-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.tray-item {
+  background: rgba(255, 250, 238, 0.14);
+  border: 1px solid rgba(255, 236, 200, 0.28);
+  border-radius: 11px;
+  padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tray-main-item {
+  justify-content: center;
+  background: rgba(255, 248, 228, 0.2);
+  padding: 7px 10px;
+}
+
+.tray-svg-slot {
+  flex: 0 0 46px;
+  width: 46px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tray-svg-slot.tray-main-svg {
+  flex: 0 0 64px;
+  width: 64px;
+  height: 34px;
+}
+
+.tray-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.tray-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+
+.tray-item-text strong {
+  font-size: 12px;
+  line-height: 1.25;
+  color: #fffdf5;
+  text-shadow: 0 1px 2px rgba(42, 20, 6, 0.55);
+  word-break: break-word;
+}
+
+.tray-main-item .tray-item-text strong {
+  font-size: 13.5px;
+}
+
+.tray-source-tag {
+  font-size: 10px;
+  font-weight: 800;
+  color: #ffe9ad;
+  background: rgba(48, 25, 8, 0.42);
+  padding: 1px 6px;
+  border-radius: 999px;
+  align-self: flex-start;
+  white-space: nowrap;
+}
+
+.chalk-back-btn {
+  color: #e4efe0;
+  border-color: rgba(228, 239, 224, 0.45);
+}
+
+.chalk-back-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* How-To-Play Modal */
+.howto-dialog {
+  width: min(760px, 95vw);
+  max-height: 92dvh;
+  background: #fffaf0;
+  border: 4px solid var(--wood-mid);
+  border-radius: 22px;
+  padding: 14px 18px;
+  box-shadow: 0 18px 46px rgba(34, 20, 10, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.howto-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.howto-step-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  background: #fcf4e3;
+  border: 2px solid #dec6a0;
+  border-radius: 13px;
+  padding: 8px 10px;
+  text-align: left;
+}
+
+.howto-tip-card {
+  background: #fff5d6;
+  border-color: #e3b24f;
+}
+
+.hs-num {
+  flex: 0 0 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #8c5a32;
+  color: #fff;
+  font-weight: 900;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.howto-tip-card .hs-num {
+  background: #d98218;
+}
+
+.hs-body strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--wood-dark);
+  margin-bottom: 2px;
+}
+
+.hs-body p {
+  font-size: 11px;
+  line-height: 1.38;
+  color: var(--ink-sub);
+  margin: 0;
+}
+
+/* ---- Hangout Mode ("まめな食堂で過ごすモード") HUD ---- */
+#canvas-stage.in-hangout .hud-status-pill,
+#canvas-stage.in-hangout #hud-tickets,
+#canvas-stage.in-hangout #btn-peek-menu,
+#canvas-stage.in-hangout #btn-pause,
+#canvas-stage.in-hangout #menu-popover {
+  display: none !important;
+}
+
+.hud-hangout-pill {
+  position: absolute;
+  top: calc(12px + var(--safe-top));
+  left: calc(12px + var(--safe-left));
+  z-index: 14;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(255, 250, 238, 0.92);
+  border: 2.5px solid #6a9c5c;
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-size: 12.5px;
+  color: #2f5425;
+  box-shadow: 0 5px 16px rgba(34, 48, 28, 0.2);
+  pointer-events: none;
+}
+
+.hud-hangout-pill.hidden {
+  display: none;
+}
+
+.hud-pill-btn {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fffdf7;
+  background: linear-gradient(180deg, #df8938 0%, #bd641d 100%);
+  border: 2px solid #fff3d6;
+  border-radius: 999px;
+  padding: 5px 12px;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(42, 24, 12, 0.24);
+  white-space: nowrap;
+}
+
+.hud-pill-btn.hud-pill-ghost {
+  background: rgba(255, 250, 238, 0.94);
+  color: var(--wood-dark);
+  border-color: #bfa07a;
+}
+
+.hud-pill-btn.hidden {
+  display: none;
+}
+
+.hangout-seat-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+  margin-bottom: 2px;
+}
+
+.hangout-seat-bar.hidden {
+  display: none;
+}
+
+.btn-seat-baba {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 13px;
+  font-weight: 900;
+  color: #fffdf7;
+  background: linear-gradient(180deg, #d97a34 0%, #b55718 100%);
+  border: 2.5px solid #fff3d6;
+  border-radius: 999px;
+  padding: 7px 15px;
+  cursor: pointer;
+  box-shadow: 0 5px 16px rgba(54, 28, 10, 0.3);
+}
+
+.btn-seat-baba.hidden {
+  display: none;
+}
+
+.btn-seat-stand {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--wood-dark);
+  background: rgba(255, 250, 238, 0.95);
+  border: 2px solid #bfa07a;
+  border-radius: 999px;
+  padding: 6px 12px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(42, 24, 12, 0.2);
+}
+
+.babanuki-invite-banner {
+  position: absolute;
+  top: calc(54px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(255, 249, 232, 0.96);
+  border: 2.5px solid #d98230;
+  border-radius: 999px;
+  padding: 6px 12px 6px 16px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--wood-dark);
+  box-shadow: 0 8px 22px rgba(42, 24, 12, 0.28);
+}
+
+.babanuki-invite-banner.hidden {
+  display: none;
+}
+
+.btn-baba-join {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fff;
+  background: linear-gradient(180deg, #5e9453 0%, #427039 100%);
+  border: 2px solid #d9f2cc;
+  border-radius: 999px;
+  padding: 5px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* Keep Emote Bar clickable above Babanuki Tabletop Overlay! */
+.emote-bar {
+  z-index: 68;
+}
+
+/* ---- 2D Wooden Tabletop Babanuki Overlay (スマホ横持ち1画面完結) ---- */
+.babanuki-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  background: rgba(34, 21, 11, 0.42);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(10px + var(--safe-top)) calc(14px + var(--safe-right)) calc(10px + var(--safe-bottom)) calc(14px + var(--safe-left));
+}
+
+.babanuki-modal.hidden {
+  display: none;
+}
+
+.baba-tabletop {
+  width: min(740px, 92vw);
+  max-height: 92dvh;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 232, 195, 0.05) 0px,
+      rgba(255, 232, 195, 0.05) 18px,
+      rgba(55, 28, 8, 0.05) 18px,
+      rgba(55, 28, 8, 0.05) 36px
+    ),
+    linear-gradient(160deg, #b8814f 0%, #966134 55%, #7c4d26 100%);
+  border: 4px solid #593315;
+  border-radius: 22px;
+  padding: 12px 16px;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 232, 190, 0.35),
+    0 20px 46px rgba(24, 12, 4, 0.5);
+  color: #fffaf0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.baba-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.baba-head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.baba-head-left strong {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 16px;
+  color: #fff8df;
+  text-shadow: 0 1px 3px rgba(34, 16, 4, 0.5);
+}
+
+.baba-event-log {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #ffeec2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.baba-leave-btn {
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #543218;
+  background: #fff7e6;
+  border: 2px solid #d4b07d;
+  border-radius: 999px;
+  padding: 5px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.baba-turn-banner {
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 800;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(45, 24, 8, 0.42);
+  color: #ffefd0;
+}
+
+.baba-turn-banner.is-my-turn {
+  background: linear-gradient(90deg, #ffe285, #ffc957, #ffe285);
+  color: #592d06;
+  box-shadow: 0 0 0 2px rgba(255, 248, 215, 0.7);
+}
+
+.baba-phase-playing {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.baba-opponents {
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.baba-opp-card {
+  flex: 1 1 170px;
+  max-width: 260px;
+  background: rgba(255, 248, 232, 0.14);
+  border: 2px solid rgba(255, 234, 194, 0.34);
+  border-radius: 14px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.baba-opp-card.is-draw-target {
+  background: rgba(255, 232, 152, 0.24);
+  border-color: #ffd54f;
+  box-shadow: 0 0 16px rgba(255, 213, 79, 0.35);
+}
+
+.baba-opp-card.is-thinking {
+  border-color: #a8e6a3;
+}
+
+.baba-opp-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: relative;
+}
+
+.baba-opp-head canvas {
+  width: 34px;
+  height: 34px;
+  background: rgba(255, 250, 238, 0.85);
+  border-radius: 50%;
+}
+
+.baba-opp-meta {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  min-width: 0;
+}
+
+.baba-opp-meta strong {
+  font-size: 12px;
+  color: #fffdf5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.baba-opp-meta span {
+  font-size: 10.5px;
+  color: #ffe8b8;
+  font-weight: 700;
+}
+
+.baba-emote-pop {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 800;
+  color: #5c320d;
+  background: #fff7d6;
+  border: 1.5px solid #e6a82e;
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+
+.baba-opp-fan {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-height: 44px;
+}
+
+.baba-card-back {
+  width: 30px;
+  height: 42px;
+  border-radius: 7px;
+  background: linear-gradient(155deg, #f6e7c8 0%, #dfc08c 100%);
+  border: 2px solid #7d4e24;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  cursor: default;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  box-shadow: 0 2px 5px rgba(34, 16, 4, 0.32);
+  padding: 0;
+}
+
+.baba-card-back.is-pickable {
+  cursor: pointer;
+  border-color: #ffcf40;
+  background: linear-gradient(155deg, #fff5d4 0%, #f5c75d 100%);
+  box-shadow: 0 3px 10px rgba(255, 207, 64, 0.45);
+}
+
+.baba-card-back.is-pickable:hover,
+.baba-card-back.is-pickable:active {
+  transform: translateY(-6px) scale(1.08);
+}
+
+.baba-done-pill {
+  font-size: 11px;
+  font-weight: 800;
+  background: rgba(255, 250, 232, 0.85);
+  color: #426e32;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.baba-my-area {
+  background: rgba(45, 24, 8, 0.28);
+  border: 1.5px solid rgba(255, 234, 194, 0.28);
+  border-radius: 14px;
+  padding: 7px 10px;
+}
+
+.baba-my-hand-count {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fff3d1;
+  margin-bottom: 5px;
+  text-align: center;
+}
+
+.baba-my-hand {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.baba-hand-card {
+  width: 62px;
+  background: #fffcf4;
+  border: 2.5px solid #c9a675;
+  border-radius: 10px;
+  padding: 4px 3px 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  box-shadow: 0 4px 10px rgba(34, 16, 4, 0.28);
+  position: relative;
+}
+
+.baba-hand-card canvas {
+  width: 46px;
+  height: 46px;
+}
+
+.bhc-name {
+  font-size: 9px;
+  font-weight: 800;
+  color: var(--wood-dark);
+  line-height: 1.1;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.baba-hand-card.is-baba-card {
+  background: linear-gradient(175deg, #f3ecff 0%, #fff7d4 100%);
+  border-color: #9e7bd6;
+}
+
+.bhc-badge.baba-badge {
+  position: absolute;
+  top: -7px;
+  right: -5px;
+  background: #845ec2;
+  color: #fff;
+  font-size: 8.5px;
+  font-weight: 900;
+  padding: 1px 5px;
+  border-radius: 999px;
+}
+
+.bhc-baba-art {
+  width: 46px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+}
+
+.baba-my-done {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #ffeec2;
+  padding: 8px;
+}
+
+/* Invite & Cozy Finish Panels */
+.baba-phase-invite,
+.baba-phase-finished {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+}
+
+.baba-invite-msg {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff5d6;
+  margin: 0;
+}
+
+.baba-invite-members {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.baba-invite-chip {
+  background: rgba(255, 250, 238, 0.92);
+  color: var(--wood-dark);
+  border: 2px solid #d4b07d;
+  border-radius: 14px;
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.baba-finish-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: rgba(255, 250, 238, 0.95);
+  color: var(--wood-dark);
+  border: 3px solid #f0c05a;
+  border-radius: 18px;
+  padding: 12px 18px;
+  max-width: 100%;
+}
+
+.baba-finish-copy {
+  text-align: left;
+}
+
+.baba-finish-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #7d4c22;
+}
+
+.baba-finish-msg {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 16px;
+  font-weight: 900;
+  color: #4b2d18;
+  margin: 2px 0 4px;
+}
+
+.baba-finish-sub {
+  font-size: 11.5px;
+  color: var(--ink-sub);
+  margin: 0;
+}
+
+.baba-finish-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* ---- Compact Mobile Landscape (844×390, 667×375) 1-Screen Fit for Title, Chalkboard & Babanuki ---- */
+@media (max-height: 500px) {
+  #screen-title,
+  #screen-menu {
+    padding: calc(6px + var(--safe-top)) calc(10px + var(--safe-right)) calc(6px + var(--safe-bottom)) calc(10px + var(--safe-left));
+  }
+
+  .title-card {
+    padding: 32px 14px 6px;
+    border-width: 3px;
+  }
+
+  .title-top-tools {
+    top: 5px;
+    right: 10px;
+  }
+
+  .title-fs-btn {
+    padding: 3px 9px;
+    font-size: 10.5px;
+  }
+
+  .title-logo {
+    font-size: 21px;
+    margin-bottom: 0;
+    line-height: 1.15;
+  }
+
+  .title-subtitle {
+    font-size: 10px;
+    margin-bottom: 3px;
+  }
+
+  .title-cast-preview {
+    padding: 2px 5px;
+    margin-bottom: 4px;
+  }
+
+  .cast-chip canvas {
+    width: 24px;
+    height: 24px;
+  }
+
+  .cast-chip span {
+    display: none;
+  }
+
+  .mode-switch {
+    padding: 2px;
+    margin-bottom: 4px;
+  }
+
+  .mode-tab {
+    font-size: 11px;
+    padding: 3px 11px;
+  }
+
+  .section-heading {
+    font-size: 10.5px;
+    margin-bottom: 3px;
+  }
+
+  .difficulty-grid {
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+
+  .diff-card {
+    padding: 4px 8px;
+    border-radius: 10px;
+  }
+
+  .diff-header {
+    margin-bottom: 2px;
+  }
+
+  .diff-icon {
+    font-size: 15px;
+  }
+
+  .diff-name {
+    font-size: 12.5px;
+  }
+
+  .diff-tag {
+    font-size: 9px;
+    padding: 1px 6px;
+  }
+
+  .diff-desc {
+    font-size: 9.5px;
+    line-height: 1.25;
+  }
+
+  .title-actions {
+    gap: 7px;
+    margin-top: 3px;
+    margin-bottom: 2px;
+  }
+
+  .cat-picker-trigger {
+    padding: 3px 9px 3px 5px;
+  }
+
+  .cat-picker-trigger canvas {
+    width: 30px;
+    height: 30px;
+  }
+
+  .btn-primary,
+  .btn-hangout {
+    padding: 7px 14px;
+    font-size: 12.5px;
+  }
+
+  .loading-status {
+    font-size: 10px;
+    margin-top: 3px;
+  }
+
+  /* Compact 1-Screen Chalkboard with Wooden Trays on 844×390 & 667×375 */
+  .chalkboard-wrap {
+    padding: 6px;
+    border-radius: 14px;
+    width: min(820px, 100%);
+  }
+
+  .chalkboard {
+    padding: 8px 12px;
+    border-radius: 10px;
+  }
+
+  .chalkboard-top {
+    font-size: 11px;
+    margin-bottom: 3px;
+  }
+
+  .chalk-howto-btn {
+    font-size: 10.5px;
+    padding: 2px 9px;
+  }
+
+  .chalk-heading-row {
+    margin-bottom: 5px;
+    gap: 8px;
+  }
+
+  .chalk-title {
+    font-size: 17px;
+  }
+
+  .chalk-sub {
+    font-size: 10.5px;
+  }
+
+  .chalk-menu-grid {
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+
+  .chalk-lunch-box {
+    padding: 6px 8px;
+    border-radius: 11px;
+  }
+
+  .lunch-box-head {
+    margin-bottom: 4px;
+  }
+
+  .lunch-badge {
+    font-size: 11px;
+    padding: 2px 9px;
+  }
+
+  .lunch-tray-hint {
+    font-size: 9.5px;
+  }
+
+  .wooden-tray-diagram {
+    border-width: 3px;
+    border-radius: 11px;
+    padding: 6px;
+    gap: 5px;
+  }
+
+  .tray-dish-row {
+    gap: 5px;
+  }
+
+  .tray-item {
+    padding: 4px 5px;
+    gap: 4px;
+    border-radius: 8px;
+  }
+
+  .tray-main-item {
+    padding: 4px 7px;
+  }
+
+  .tray-svg-slot {
+    flex: 0 0 34px;
+    width: 34px;
+    height: 25px;
+  }
+
+  .tray-svg-slot.tray-main-svg {
+    flex: 0 0 48px;
+    width: 48px;
+    height: 25px;
+  }
+
+  .tray-item-text strong {
+    font-size: 10px;
+    line-height: 1.15;
+  }
+
+  .tray-main-item .tray-item-text strong {
+    font-size: 11px;
+  }
+
+  .tray-source-tag {
+    font-size: 8.5px;
+    padding: 0 4px;
+  }
+
+  .chalk-register-note {
+    font-size: 10px;
+    padding: 4px 8px;
+    margin-bottom: 5px;
+  }
+
+  .chalk-actions {
+    gap: 8px;
+  }
+
+  /* Compact How-To Modal */
+  .howto-dialog {
+    padding: 10px 14px;
+    gap: 6px;
+  }
+
+  .howto-steps-grid {
+    gap: 6px;
+  }
+
+  .howto-step-card {
+    padding: 5px 8px;
+  }
+
+  .hs-num {
+    flex: 0 0 22px;
+    height: 22px;
+    font-size: 11px;
+  }
+
+  .hs-body strong {
+    font-size: 11px;
+  }
+
+  .hs-body p {
+    font-size: 9.5px;
+    line-height: 1.25;
+  }
+
+  /* Compact Hangout HUD & Babanuki Tabletop on 844×390 & 667×375 */
+  .hud-hangout-pill {
+    top: calc(8px + var(--safe-top));
+    left: calc(8px + var(--safe-left));
+    padding: 3px 10px;
+    font-size: 11px;
+  }
+
+  .hud-pill-btn {
+    font-size: 10.5px;
+    padding: 4px 9px;
+  }
+
+  .btn-seat-baba {
+    font-size: 11.5px;
+    padding: 5px 12px;
+  }
+
+  .btn-seat-stand {
+    font-size: 11px;
+    padding: 5px 10px;
+  }
+
+  .baba-tabletop {
+    width: min(640px, 84vw);
+    padding: 8px 12px;
+    gap: 5px;
+    border-radius: 16px;
+  }
+
+  .baba-head-left strong {
+    font-size: 13.5px;
+  }
+
+  .baba-event-log {
+    font-size: 10px;
+  }
+
+  .baba-leave-btn {
+    font-size: 10.5px;
+    padding: 3px 9px;
+  }
+
+  .baba-turn-banner {
+    font-size: 11px;
+    padding: 3px 10px;
+  }
+
+  .baba-opponents {
+    gap: 6px;
+  }
+
+  .baba-opp-card {
+    padding: 5px 7px;
+    gap: 4px;
+    border-radius: 10px;
+  }
+
+  .baba-opp-head canvas {
+    width: 26px;
+    height: 26px;
+  }
+
+  .baba-opp-meta strong {
+    font-size: 10.5px;
+  }
+
+  .baba-opp-meta span {
+    font-size: 9.5px;
+  }
+
+  .baba-opp-fan {
+    min-height: 32px;
+    gap: 3px;
+  }
+
+  .baba-card-back {
+    width: 24px;
+    height: 33px;
+    font-size: 11px;
+    border-radius: 5px;
+  }
+
+  .baba-my-area {
+    padding: 5px 7px;
+    border-radius: 10px;
+  }
+
+  .baba-my-hand-count {
+    font-size: 10px;
+    margin-bottom: 3px;
+  }
+
+  .baba-my-hand {
+    gap: 4px;
+  }
+
+  .baba-hand-card {
+    width: 50px;
+    padding: 3px 2px 2px;
+    border-radius: 8px;
+  }
+
+  .baba-hand-card canvas {
+    width: 34px;
+    height: 34px;
+  }
+
+  .bhc-baba-art {
+    width: 34px;
+    height: 34px;
+    font-size: 17px;
+  }
+
+  .bhc-name {
+    font-size: 8px;
+  }
+
+  .baba-finish-card {
+    padding: 8px 12px;
+    gap: 10px;
+  }
+
+  .baba-finish-card canvas {
+    width: 60px;
+    height: 60px;
+  }
+
+  .baba-finish-msg {
+    font-size: 13.5px;
+  }
+
+  .btn-makanai-hangout {
+    font-size: 11.5px;
+    padding: 7px 12px;
+  }
+}
+
+#app.virtual-landscape .baba-tabletop {
+  width: min(640px, 84%);
+  padding: 8px 12px;
+  gap: 5px;
+}
+#app.virtual-landscape .baba-hand-card {
+  width: 50px;
+}
+#app.virtual-landscape .baba-hand-card canvas {
+  width: 34px;
+  height: 34px;
+}

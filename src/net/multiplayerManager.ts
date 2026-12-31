@@ -28,6 +28,7 @@ export interface MultiplayerCallbacks {
   }) => void;
   onStartMenu: (menu: DailyMenu, difficulty: DifficultyKey, playerCount: number) => void;
   onStartGame: (menu: DailyMenu, difficulty: DifficultyKey, playerCount: number) => void;
+  onStartHangout: (playerCount: number) => void;
   onWorldState: (state: NetWorldSnapshot) => void;
   onGameResult: (result: EvaluationResult) => void;
   onReturnLobby: () => void;
@@ -37,6 +38,12 @@ export interface MultiplayerCallbacks {
   onGuestRegisterPay: (slot: PlayerSlot, amount: 500 | 800) => void;
   onGuestRegisterClose: (slot: PlayerSlot) => void;
   onGuestEmote: (slot: PlayerSlot, kind: CatEmoteKind) => void;
+  onGuestBabanukiOpen: (slot: PlayerSlot) => void;
+  onGuestBabanukiJoin: (slot: PlayerSlot) => void;
+  onGuestBabanukiStartNow: (slot: PlayerSlot) => void;
+  onGuestBabanukiDraw: (slot: PlayerSlot, cardIndex: number) => void;
+  onGuestBabanukiLeave: (slot: PlayerSlot) => void;
+  onGuestStandUp: (slot: PlayerSlot) => void;
   onGuestDisconnected: (slot: PlayerSlot) => void;
   onHostDisconnected: () => void;
 }
@@ -243,6 +250,18 @@ export class MultiplayerManager {
             this.cb.onGuestRegisterClose(assigned!);
           } else if (msg.type === 'guest_emote') {
             this.cb.onGuestEmote(assigned!, msg.kind);
+          } else if (msg.type === 'guest_babanuki_open') {
+            this.cb.onGuestBabanukiOpen(assigned!);
+          } else if (msg.type === 'guest_babanuki_join') {
+            this.cb.onGuestBabanukiJoin(assigned!);
+          } else if (msg.type === 'guest_babanuki_start_now') {
+            this.cb.onGuestBabanukiStartNow(assigned!);
+          } else if (msg.type === 'guest_babanuki_draw') {
+            this.cb.onGuestBabanukiDraw(assigned!, msg.cardIndex);
+          } else if (msg.type === 'guest_babanuki_leave') {
+            this.cb.onGuestBabanukiLeave(assigned!);
+          } else if (msg.type === 'guest_stand_up') {
+            this.cb.onGuestStandUp(assigned!);
           } else if (msg.type === 'guest_set_cat') {
             if (isPlayableCatId(msg.catId)) {
               this.slotCatIds[assigned!] = msg.catId;
@@ -401,6 +420,12 @@ export class MultiplayerManager {
         this.lastInputSentAt = 0;
         this.cb.onStartGame(msg.menu, msg.difficulty, msg.playerCount);
         break;
+      case 'start_hangout':
+        this.lastSentIx = 0;
+        this.lastSentIy = 0;
+        this.lastInputSentAt = 0;
+        this.cb.onStartHangout(msg.playerCount);
+        break;
       case 'world_state':
         this.cb.onWorldState(msg.state);
         break;
@@ -471,9 +496,28 @@ export class MultiplayerManager {
     });
   }
 
+  public broadcastStartHangout(): void {
+    if (this.role !== 'host') return;
+    this.broadcastToGuests({
+      type: 'start_hangout',
+      playerCount: this.getActiveSlots().length,
+    });
+  }
+
   public broadcastWorldState(state: NetWorldSnapshot): void {
     if (this.role !== 'host' || this.guestConns.size === 0) return;
     this.broadcastToGuests({ type: 'world_state', state });
+  }
+
+  /** Per-slot personalized snapshot broadcast (keeps each Guest's Babanuki hand private!) */
+  public broadcastWorldStatesPerSlot(snapshots: Map<PlayerSlot, NetWorldSnapshot>): void {
+    if (this.role !== 'host' || this.guestConns.size === 0) return;
+    for (const [slot, conn] of this.guestConns.entries()) {
+      const state = snapshots.get(slot);
+      if (state) {
+        this.sendToConn(conn, { type: 'world_state', state });
+      }
+    }
   }
 
   public broadcastGameResult(result: EvaluationResult): void {
@@ -537,6 +581,36 @@ export class MultiplayerManager {
   public sendGuestEmote(kind: CatEmoteKind): void {
     if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
     this.sendToConn(this.hostConn, { type: 'guest_emote', kind });
+  }
+
+  public sendGuestBabanukiOpen(): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.sendToConn(this.hostConn, { type: 'guest_babanuki_open' });
+  }
+
+  public sendGuestBabanukiJoin(): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.sendToConn(this.hostConn, { type: 'guest_babanuki_join' });
+  }
+
+  public sendGuestBabanukiStartNow(): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.sendToConn(this.hostConn, { type: 'guest_babanuki_start_now' });
+  }
+
+  public sendGuestBabanukiDraw(cardIndex: number): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.sendToConn(this.hostConn, { type: 'guest_babanuki_draw', cardIndex });
+  }
+
+  public sendGuestBabanukiLeave(): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.sendToConn(this.hostConn, { type: 'guest_babanuki_leave' });
+  }
+
+  public sendGuestStandUp(): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.sendToConn(this.hostConn, { type: 'guest_stand_up' });
   }
 
   public leaveRoom(): void {

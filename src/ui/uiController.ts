@@ -3,6 +3,7 @@ import { getCatById, PLAYABLE_CATS } from '../data/cats';
 import { DIFFICULTIES, SHIFT_DURATION_SECONDS } from '../data/difficulty';
 import { formatEnvironmentBadge, type IslandEnvironment } from '../data/islandWeather';
 import { TABLES } from '../data/mapLayout';
+import { BUSINESS_HOURS_LABEL } from '../data/menus';
 import {
   clearRankings,
   loadAllRankings,
@@ -19,6 +20,8 @@ import {
   type DailyMenu,
   type DifficultyKey,
   type EvaluationResult,
+  type GameMode,
+  type LunchSet,
   type PlayerCarryItem,
   type PlayerSlot,
   type ScreenId,
@@ -79,6 +82,33 @@ export class UIController {
     };
     this.bindResultPageControls();
     this.bindRankingModalControls();
+    this.bindHowtoModalControls();
+  }
+
+  private bindHowtoModalControls(): void {
+    const modal = document.getElementById('howto-modal');
+    document.getElementById('btn-open-howto')?.addEventListener('click', () => {
+      this.openHowtoModal();
+    });
+    document.getElementById('btn-close-howto')?.addEventListener('click', () => {
+      this.closeHowtoModal();
+    });
+    modal?.addEventListener('click', (e) => {
+      if (e.target === modal) this.closeHowtoModal();
+    });
+  }
+
+  public openHowtoModal(): void {
+    document.getElementById('howto-modal')?.classList.remove('hidden');
+  }
+
+  public closeHowtoModal(): void {
+    document.getElementById('howto-modal')?.classList.add('hidden');
+  }
+
+  public isHowtoModalOpen(): boolean {
+    const modal = document.getElementById('howto-modal');
+    return Boolean(modal && !modal.classList.contains('hidden'));
   }
 
   private bindResultPageControls(): void {
@@ -517,8 +547,17 @@ export class UIController {
       startBtn.classList.toggle('hidden', info.role !== 'host');
       startBtn.textContent =
         joinedCount >= 2
-          ? `みんな（${joinedCount}人）で営業スタート！`
-          : 'いまの人数（1人）で営業スタート！';
+          ? `🍳 みんな（${joinedCount}人）で営業スタート！`
+          : '🍳 営業スタート（メニューへ）';
+    }
+
+    const hangoutBtn = document.getElementById('btn-lobby-hangout') as HTMLButtonElement | null;
+    if (hangoutBtn) {
+      hangoutBtn.classList.toggle('hidden', info.role !== 'host');
+      hangoutBtn.textContent =
+        joinedCount >= 2
+          ? `🍵 みんな（${joinedCount}人）で食堂で過ごす`
+          : '🍵 食堂で過ごす（くつろぎ）';
     }
   }
 
@@ -552,8 +591,10 @@ export class UIController {
   public setAssetStatus(text: string, ready: boolean): void {
     const el = document.getElementById('asset-loading-status');
     const btn = document.getElementById('btn-to-menu') as HTMLButtonElement | null;
+    const hangoutBtn = document.getElementById('btn-to-hangout-solo') as HTMLButtonElement | null;
     if (el) el.textContent = text;
     if (btn) btn.disabled = !ready;
+    if (hangoutBtn) hangoutBtn.disabled = !ready;
   }
 
   public populateTitleCastPreview(): void {
@@ -620,18 +661,35 @@ export class UIController {
       const el = document.getElementById(id);
       if (el) el.textContent = txt;
     };
+    const setHtml = (id: string, html: string) => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = html;
+    };
 
+    setText('menu-business-hours', BUSINESS_HOURS_LABEL);
     setText('menu-diff-badge', `難易度：${diff.label}（${diff.subtitle}）`);
-    setText('menu-a-main', menu.lunchA.mainName);
-    setText('menu-a-side', menu.lunchA.sideName);
-    setText('menu-b-main', menu.lunchB.mainName);
-    setText('menu-b-side', menu.lunchB.sideName);
-    setText('menu-soup-name', menu.soupName);
 
-    const aDress = document.getElementById('menu-a-dressing-row');
-    const bDress = document.getElementById('menu-b-dressing-row');
-    if (aDress) aDress.style.display = menu.lunchA.requiresDressing ? 'flex' : 'none';
-    if (bDress) bDress.style.display = menu.lunchB.requiresDressing ? 'flex' : 'none';
+    const applyTray = (prefix: 'a' | 'b', lunch: LunchSet) => {
+      setText(`menu-${prefix}-main`, lunch.mainName);
+      setText(`menu-${prefix}-side`, lunch.sideName);
+      setText(`menu-${prefix}-soup`, menu.soupName);
+      setText(
+        `menu-${prefix}-tray-tip`,
+        lunch.requiresDressing
+          ? 'サラダ（要ドレ）＋スープ＋メイン'
+          : '小鉢＋スープ＋メイン'
+      );
+      setText(
+        `menu-${prefix}-side-src`,
+        lunch.requiresDressing ? '❄️ 冷蔵庫 → 🥗調理台ドレ' : '❄️ 冷蔵庫からそのまま'
+      );
+      setHtml(`menu-${prefix}-side-svg`, buildTraySideSvg(lunch));
+      setHtml(`menu-${prefix}-soup-svg`, buildTraySoupSvg(menu.soupColor));
+      setHtml(`menu-${prefix}-main-svg`, buildTrayMainSvg(lunch.mainColor));
+    };
+
+    applyTray('a', menu.lunchA);
+    applyTray('b', menu.lunchB);
 
     // Sync click-to-peek chalkboard popover
     setText('hud-menu-a-main', menu.lunchA.mainShort);
@@ -645,6 +703,23 @@ export class UIController {
       `${menu.lunchB.sideShort}${menu.lunchB.requiresDressing ? '（ドレ要）' : ''}`
     );
     setText('hud-menu-soup', menu.soupShort);
+  }
+
+  /** ランチ営業 vs 食堂で過ごすモードのHUD切り替え */
+  public setPlayModeUi(mode: GameMode, role: NetRole): void {
+    const isHangout = mode === 'hangout';
+    const stage = document.getElementById('canvas-stage');
+    stage?.classList.toggle('in-hangout', isHangout);
+
+    document.getElementById('hud-hangout-pill')?.classList.toggle('hidden', !isHangout);
+    document
+      .getElementById('btn-hangout-to-shift')
+      ?.classList.toggle('hidden', !isHangout || role === 'guest');
+    document.getElementById('btn-hangout-title')?.classList.toggle('hidden', !isHangout);
+    if (isHangout) {
+      document.getElementById('menu-popover')?.classList.add('hidden');
+      this.clearOrderTickets();
+    }
   }
 
   public showToast(msg: string): void {
@@ -675,6 +750,29 @@ export class UIController {
       const el = document.getElementById(id);
       if (el && el.textContent !== txt) el.textContent = txt;
     };
+
+    if (snapshot.mode === 'hangout') {
+      // Hangout mode: hide shift timer/score/tickets and show ONLY carry & gentle context guide!
+      const carryInfo = formatCarry(snapshot.player.carry);
+      setText('hud-carry-emoji', carryInfo.icon);
+      setText('hud-carry-text', carryInfo.label);
+      const carryPill = document.getElementById('hud-carry-pill');
+      if (carryPill) {
+        carryPill.classList.toggle('is-holding', snapshot.player.carry.kind !== 'empty');
+      }
+      const actionPill = document.getElementById('hud-action-pill');
+      if (actionPill) {
+        if (snapshot.activeHint && !snapshot.player.busyAction) {
+          if (actionPill.textContent !== snapshot.activeHint.actionText) {
+            actionPill.textContent = snapshot.activeHint.actionText;
+          }
+          actionPill.classList.remove('hidden');
+        } else {
+          actionPill.classList.add('hidden');
+        }
+      }
+      return;
+    }
 
     // 1. Top-Right compact Clock & Score pill
     setText('hud-clock', snapshot.clockText);
@@ -857,9 +955,8 @@ export class UIController {
     const actionPill = document.getElementById('hud-action-pill');
     if (actionPill) {
       if (snapshot.activeHint && !snapshot.player.busyAction) {
-        const nextActionHtml = `<kbd>Space</kbd> ${snapshot.activeHint.actionText}`;
-        if (actionPill.innerHTML !== nextActionHtml) {
-          actionPill.innerHTML = nextActionHtml;
+        if (actionPill.textContent !== snapshot.activeHint.actionText) {
+          actionPill.textContent = snapshot.activeHint.actionText;
         }
         actionPill.classList.remove('hidden');
       } else {
@@ -946,6 +1043,10 @@ export class UIController {
     if (!isMakanai) return;
 
     const isGuest = role === 'guest';
+    const hangoutBtn = document.getElementById('btn-makanai-hangout');
+    if (hangoutBtn) {
+      hangoutBtn.classList.toggle('hidden', isGuest);
+    }
     if (skipBtn) {
       skipBtn.classList.toggle('hidden', isGuest);
       skipBtn.textContent = secCeil > 0 ? `リザルトへ進む ▶ (${secCeil})` : 'リザルトへ進む ▶';
@@ -1075,10 +1176,12 @@ export class UIController {
     const backLabel = role === 'guest' ? 'タイトルへ戻る（退出）' : 'タイトルへ戻る';
     for (const suffix of ['', '-2']) {
       const retryBtn = document.getElementById(`btn-retry${suffix}`);
+      const hangoutBtn = document.getElementById(`btn-result-hangout${suffix}`);
       const lobbyBtn = document.getElementById(`btn-result-lobby${suffix}`);
       const backBtn = document.getElementById(`btn-back-title${suffix}`);
       const guestWait = document.getElementById(`result-guest-wait${suffix}`);
       if (retryBtn) retryBtn.classList.toggle('hidden', role === 'guest');
+      if (hangoutBtn) hangoutBtn.classList.toggle('hidden', role === 'guest');
       if (lobbyBtn) lobbyBtn.classList.toggle('hidden', role !== 'host');
       if (backBtn) backBtn.textContent = backLabel;
       if (guestWait) guestWait.classList.toggle('hidden', role !== 'guest');
@@ -1261,6 +1364,16 @@ function formatCarry(carry: PlayerCarryItem): { icon: string; label: string } {
       return { icon: '🐾', label: 'てぶら' };
     case 'tea':
       return { icon: '🍵', label: 'あたたかいお茶' };
+    case 'mikan':
+      return {
+        icon: '🍊',
+        label:
+          carry.peelStage === 0
+            ? '島みかん（皮つき）'
+            : carry.peelStage === 1
+              ? '島みかん（皮むき中 1/2）'
+              : '島みかん（むけたよ♪）',
+      };
     case 'side':
       return {
         icon: carry.sideType === 'salad' ? '🥗' : '🥢',
@@ -1277,4 +1390,62 @@ function formatCarry(carry: PlayerCarryItem): { icon: string; label: string } {
     case 'clean_dishes':
       return { icon: '✨', label: 'ピカピカ食器（食器戸棚へ）' };
   }
+}
+
+/** 軽量SVG：茶色い木のおぼん上の副菜（小鉢 or サラダ＋ドレッシングボトル） */
+function buildTraySideSvg(lunch: LunchSet): string {
+  if (lunch.requiresDressing) {
+    return `<svg viewBox="0 0 64 46" class="tray-svg" aria-hidden="true">
+      <ellipse cx="26" cy="36" rx="18" ry="6" fill="rgba(45,24,10,0.25)"/>
+      <path d="M9 24 C9 34, 43 34, 43 24 Z" fill="#faf6ee" stroke="#c8b79d" stroke-width="1.5"/>
+      <ellipse cx="26" cy="24" rx="17" ry="6.5" fill="#f3ecde" stroke="#c8b79d" stroke-width="1.2"/>
+      <circle cx="19" cy="21" r="6" fill="#6ab54e"/>
+      <circle cx="27" cy="18" r="6.5" fill="#7dc95a"/>
+      <circle cx="33" cy="22" r="5.5" fill="#5da642"/>
+      <circle cx="24" cy="23" r="3" fill="#eb653e"/>
+      <circle cx="30" cy="19" r="2.2" fill="#f7c93e"/>
+      <circle cx="21" cy="18" r="2" fill="#f7c93e"/>
+      <g transform="translate(45, 7) rotate(14)">
+        <rect x="2" y="9" width="10" height="19" rx="3" fill="#f5be36" stroke="#8f5b12" stroke-width="1.2"/>
+        <rect x="4" y="3" width="6" height="6" rx="1.5" fill="#fff7df" stroke="#8f5b12" stroke-width="1.1"/>
+        <path d="M4 16 h6" stroke="#fff7df" stroke-width="1.6"/>
+      </g>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 64 46" class="tray-svg" aria-hidden="true">
+    <ellipse cx="32" cy="36" rx="17" ry="5.5" fill="rgba(45,24,10,0.25)"/>
+    <path d="M16 23 C16 34, 48 34, 48 23 Z" fill="#62788a" stroke="#3f5261" stroke-width="1.5"/>
+    <ellipse cx="32" cy="23" rx="16" ry="5.5" fill="#7c93a6" stroke="#3f5261" stroke-width="1.2"/>
+    <ellipse cx="32" cy="21" rx="11" ry="4.8" fill="#a67342"/>
+    <circle cx="28" cy="20" r="2.3" fill="#d9944a"/>
+    <circle cx="35" cy="21" r="2.1" fill="#6a9e48"/>
+    <circle cx="31" cy="22.5" r="2" fill="#c97b38"/>
+  </svg>`;
+}
+
+/** 軽量SVG：茶色い木のおぼん上のスープ椀 */
+function buildTraySoupSvg(soupColor: string): string {
+  return `<svg viewBox="0 0 64 46" class="tray-svg" aria-hidden="true">
+    <ellipse cx="32" cy="37" rx="17" ry="5.5" fill="rgba(45,24,10,0.25)"/>
+    <path d="M15 22 C15 35, 49 35, 49 22 Z" fill="#4f301e" stroke="#2d190e" stroke-width="1.5"/>
+    <ellipse cx="32" cy="22" rx="17" ry="6" fill="#693e25" stroke="#2d190e" stroke-width="1.2"/>
+    <ellipse cx="32" cy="22" rx="14" ry="4.5" fill="${soupColor}"/>
+    <circle cx="28" cy="21.5" r="1.8" fill="#68a84b"/>
+    <circle cx="36" cy="22.5" r="1.6" fill="#fff3d1"/>
+    <path d="M26 14 Q24 9 27 6 M33 13 Q31 8 34 5 M39 14 Q37 9 40 6" fill="none" stroke="rgba(255,250,235,0.75)" stroke-width="1.6" stroke-linecap="round"/>
+  </svg>`;
+}
+
+/** 軽量SVG：茶色い木のおぼん上のメイン皿（島レモン添え） */
+function buildTrayMainSvg(mainColor: string): string {
+  return `<svg viewBox="0 0 86 44" class="tray-svg" aria-hidden="true">
+    <ellipse cx="43" cy="34" rx="34" ry="7.5" fill="rgba(45,24,10,0.24)"/>
+    <ellipse cx="43" cy="26" rx="34" ry="11.5" fill="#faf6ee" stroke="#c8b79d" stroke-width="1.6"/>
+    <ellipse cx="43" cy="25" rx="26" ry="8" fill="#f2eadc"/>
+    <rect x="23" y="16" width="32" height="14" rx="6" fill="${mainColor}" stroke="rgba(60,30,10,0.35)" stroke-width="1.2"/>
+    <circle cx="32" cy="22" r="4.5" fill="${mainColor}"/>
+    <circle cx="44" cy="21" r="5" fill="${mainColor}"/>
+    <circle cx="59" cy="25" r="5.2" fill="#f7de4f" stroke="#d9b41e" stroke-width="1.2"/>
+    <circle cx="24" cy="26" r="3.6" fill="#6ab54e"/>
+  </svg>`;
 }

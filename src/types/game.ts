@@ -1,5 +1,7 @@
 export type DifficultyKey = 'easy' | 'normal' | 'hard';
 
+export type GameMode = 'shift' | 'hangout';
+
 export type ScreenId = 'title' | 'lobby' | 'menu' | 'play' | 'result';
 
 export type PlayerSlot = 1 | 2 | 3 | 4;
@@ -127,6 +129,7 @@ export interface TraySlotDef {
 export type PlayerCarryItem =
   | { kind: 'empty' }
   | { kind: 'tea' }
+  | { kind: 'mikan'; peelStage: 0 | 1 | 2 }
   | { kind: 'side'; sideType: SideType; label: string }
   | { kind: 'soup'; label: string }
   | { kind: 'tray_ready'; tableId: number; menuChoice: MenuChoice }
@@ -288,6 +291,81 @@ export interface ActiveBroadcastState {
   remainingSec: number;
 }
 
+export interface HangoutSeatRef {
+  tableId: number;
+  seatIndex: number;
+}
+
+export interface HangoutTableTea {
+  id: number;
+  tableId: number;
+  seatIndex: number;
+  x: number;
+  y: number;
+}
+
+export interface HangoutMikanPeel {
+  id: number;
+  x: number;
+  y: number;
+  tableId: number | null;
+  remainingSec: number;
+}
+
+export interface HangoutNpcCat {
+  uid: number;
+  catId: string;
+  name: string;
+  tableId: number;
+  seatIndex: number;
+  x: number;
+  y: number;
+  facing: number;
+  animTime: number;
+  bubbleText: string | null;
+}
+
+export type BabanukiCard =
+  | { uid: number; kind: 'cat'; catId: string; label: string }
+  | { uid: number; kind: 'baba'; label: string };
+
+export interface BabanukiParticipantPublic {
+  id: string;
+  slot: PlayerSlot | null;
+  isNpc: boolean;
+  catId: string;
+  name: string;
+  cardCount: number;
+  finishedRank: number | null;
+}
+
+export interface BabanukiClientState {
+  active: boolean;
+  phase: 'invite' | 'playing' | 'finished';
+  tableId: number;
+  hostSlot: PlayerSlot;
+  hostName: string;
+  participants: BabanukiParticipantPublic[];
+  myParticipantId: string | null;
+  myHand: BabanukiCard[];
+  currentTurnId: string | null;
+  drawTargetId: string | null;
+  lastEventText: string;
+  lastMatchedCatId: string | null;
+  lastMatchedLabel: string | null;
+  babaHolderId: string | null;
+  babaHolderName: string | null;
+  babaHolderCatId: string | null;
+  seq: number;
+}
+
+export interface HangoutRuntimeState {
+  tableTeas: HangoutTableTea[];
+  mikanPeels: HangoutMikanPeel[];
+  npcCats: HangoutNpcCat[];
+  babanuki: BabanukiClientState | null;
+}
+
 export interface PlayerEntity {
   slot: PlayerSlot;
   catId: string;
@@ -310,6 +388,9 @@ export interface PlayerEntity {
   emote: PlayerEmoteState | null;
   emoteCooldown: number;
   footstepAccum: number;
+  seated: HangoutSeatRef | null;
+  speechText: string | null;
+  speechTimer: number;
 }
 
 export interface BusyAction {
@@ -325,7 +406,9 @@ export interface BusyAction {
 export type PendingTarget =
   | { kind: 'table'; tableId: number }
   | { kind: 'station'; stationId: string; slotId?: number }
-  | { kind: 'chef' };
+  | { kind: 'chef' }
+  | { kind: 'mikan_source'; x: number; y: number }
+  | { kind: 'self' };
 
 export interface TableRuntime {
   tableId: number;

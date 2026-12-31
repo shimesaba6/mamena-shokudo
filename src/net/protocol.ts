@@ -12,7 +12,10 @@ import type {
   DifficultyKey,
   EvaluationResult,
   FloatingEffect,
+  GameMode,
   GamePhase,
+  HangoutRuntimeState,
+  HangoutSeatRef,
   InteractHint,
   KitchenTray,
   MenuChoice,
@@ -46,6 +49,8 @@ export interface NetPlayerState {
   busyAction: BusyAction | null;
   activeHint: InteractHint | null;
   emote: PlayerEmoteState | null;
+  seated?: HangoutSeatRef | null;
+  speechText?: string | null;
 }
 
 export interface NetNeighborState {
@@ -89,6 +94,7 @@ export interface NetChefState {
 
 export interface NetWorldSnapshot {
   seq: number;
+  mode: GameMode;
   phase: GamePhase;
   elapsedSec: number;
   remainingSec: number;
@@ -106,6 +112,7 @@ export interface NetWorldSnapshot {
   neighborVisitor: NetNeighborState | null;
   placedGifts: PlacedGift[];
   activeBroadcast: ActiveBroadcastState | null;
+  hangout?: HangoutRuntimeState | null;
   resultData?: EvaluationResult | null;
   players: NetPlayerState[];
   chef: NetChefState;
@@ -125,6 +132,7 @@ export type HostToGuestMsg =
   | { type: 'lobby_state'; passcode: string[]; difficulty: DifficultyKey; members: LobbyMember[] }
   | { type: 'start_menu'; menu: DailyMenu; difficulty: DifficultyKey; playerCount: number }
   | { type: 'start_game'; menu: DailyMenu; difficulty: DifficultyKey; playerCount: number }
+  | { type: 'start_hangout'; playerCount: number }
   | { type: 'world_state'; state: NetWorldSnapshot }
   | { type: 'game_result'; result: EvaluationResult }
   | { type: 'return_lobby'; passcode: string[]; difficulty: DifficultyKey; members: LobbyMember[] };
@@ -138,5 +146,11 @@ export type GuestToHostMsg =
   | { type: 'guest_register_close' }
   | { type: 'guest_emote'; kind: CatEmoteKind }
   | { type: 'guest_set_cat'; catId: string }
+  | { type: 'guest_babanuki_open' }
+  | { type: 'guest_babanuki_join' }
+  | { type: 'guest_babanuki_start_now' }
+  | { type: 'guest_babanuki_draw'; cardIndex: number }
+  | { type: 'guest_babanuki_leave' }
+  | { type: 'guest_stand_up' }
   | { type: 'guest_ping' }
   | { type: 'guest_bye' };

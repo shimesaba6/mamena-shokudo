@@ -58,8 +58,13 @@ import type {
   EvaluationResult,
   FloatingEffect,
   GameMetrics,
+  GameMode,
   GamePhase,
   GridPoint,
+  HangoutMikanPeel,
+  HangoutNpcCat,
+  HangoutRuntimeState,
+  HangoutTableTea,
   InteractHint,
   KitchenTray,
   NeighborVisitorState,
@@ -73,12 +78,32 @@ import type {
   TableDef,
   TableRuntime,
 } from '../types/game';
+import { BabanukiEngine } from './babanukiEngine';
 import { createEmptyMetrics, evaluateShift } from './evaluator';
 import { findBestPathToAny, findPath, isWalkableTile } from './pathfinding';
 
 export const MAKANAI_DURATION_SECONDS = 9.5;
 
+const HANGOUT_CHEF_CHAT_LINES = [
+  '今日も大崎下島の風が気持ちいいにゃ〜',
+  'お茶もみかんも好きなだけどうぞにゃ🍊',
+  'テーブルに座るとババ抜きで遊べるにゃ🃏',
+  '急がなくていいけぇ、のんびりしていきんさい🍵',
+  'ご近所さんからまたみかんが届くかもしれんにゃ♪',
+  'ほっこりする時間がいちばんのごちそうじゃね✨',
+];
+
+const HANGOUT_CHEF_ROAM_POINTS: GridPoint[] = [
+  { x: 15, y: 12 },
+  { x: 15, y: 17 },
+  { x: 12, y: 20 },
+  { x: 8, y: 16 },
+  { x: 7, y: 24 },
+  { x: 14, y: 23 },
+];
+
 export interface GameSnapshot {
+  mode: GameMode;
   phase: GamePhase;
   elapsedSec: number;
   remainingSec: number;
@@ -93,6 +118,7 @@ export interface GameSnapshot {
   neighborVisitor: NetNeighborState | null;
   placedGifts: PlacedGift[];
   activeBroadcast: ActiveBroadcastState | null;
+  hangout: HangoutRuntimeState | null;
   player: PlayerEntity; // Active local viewer's player (defaults to 1P on host/solo)
   players: PlayerEntity[]; // All 1..4 players in session
   chef: ChefEntity;
@@ -111,6 +137,7 @@ export class GameEngine {
   public readonly map: MapData;
   private sound: SoundEngine;
 
+  public mode: GameMode = 'shift';
   public difficulty: DifficultyConfig = DIFFICULTIES.normal;
   public menu!: DailyMenu;
   public environment: IslandEnvironment = createDefaultEnvironment();
@@ -135,6 +162,16 @@ export class GameEngine {
   public placedGifts: PlacedGift[] = [];
   public activeBroadcast: ActiveBroadcastState | null = null;
   public lastResult: EvaluationResult | null = null;
+
+  // Hangout ("まめな食堂で過ごすモード") state
+  public hangoutTableTeas: HangoutTableTea[] = [];
+  public hangoutMikanPeels: HangoutMikanPeel[] = [];
+  public hangoutNpcCats: HangoutNpcCat[] = [];
+  private babanuki = new BabanukiEngine();
+  private nextHangoutPropId = 1;
+  private chefHangoutRoamTimer = 5;
+  private hangoutNextVisitSec = 32;
+  private hangoutNextBroadcastSec = 55;
 
   private pendingResult: EvaluationResult | null = null;
   private contributions = new Map<PlayerSlot, PlayerContribution>();
@@ -232,6 +269,7 @@ export class GameEngine {
       };
     }
 
+    this.mode = 'shift';
     this.menu = menu;
     this.phase = 'play';
     this.elapsedSec = 0;
@@ -243,6 +281,10 @@ export class GameEngine {
     this.shiftPlayerCount = pCount;
     this.lastOrderAnnounced = false;
     this.keysHeld.clear();
+    this.hangoutTableTeas = [];
+    this.hangoutMikanPeels = [];
+    this.hangoutNpcCats = [];
+    this.babanuki.reset();
 
     this.nextUid = 1;
     this.nextOrderId = 1;
@@ -307,6 +349,9 @@ export class GameEngine {
         emote: null,
         emoteCooldown: 0,
         footstepAccum: 0,
+        seated: null,
+        speechText: null,
+        speechTimer: 0,
       };
     });
 
@@ -347,7 +392,135 @@ export class GameEngine {
     }));
   }
 
+  /**
+   * 第2弾：「まめな食堂で過ごすモード」（タイマー・スコア・接客タスクなしのくつろぎコミュニティ空間）
+   * 1人でも最大4人マルチプレイでも遊べる！
+   */
+  public startHangout(
+    menu: DailyMenu,
+    activeSlots: PlayerSlot[] = [1],
+    slotCatIds: Partial<Record<PlayerSlot, string>> = {}
+  ): void {
+    this.mode = 'hangout';
+    this.menu = menu;
+    this.phase = 'play';
+    this.elapsedSec = 0;
+    this.makanaiTimer = 0;
+    this.paused = false;
+    this.finished = false;
+    this.lastResult = null;
+    this.pendingResult = null;
+    this.shiftPlayerCount = Math.max(1, Math.min(4, activeSlots.length));
+    this.lastOrderAnnounced = false;
+    this.keysHeld.clear();
+
+    this.nextUid = 1;
+    this.nextOrderId = 1;
+    this.nextEffectId = 1;
+    this.nextEmoteSeq = 1;
+    this.nextGiftId = 1;
+    this.nextBroadcastId = 1;
+    this.nextHangoutPropId = 1;
+    this.netSeq = 0;
+    this.analogX = 0;
+    this.analogY = 0;
+    this.pendingNetSounds = [];
+    this.pendingNetToast = null;
+
+    this.neighborVisitor = null;
+    this.activeBroadcast = null;
+    // Start with 1 fresh Osusowake mikan box already set out by the entrance so players can peel mikans right away!
+    this.placedGifts = [
+      {
+        id: this.nextGiftId++,
+        kind: 'mikan_box',
+        x: OSUSOWAKE_SPOTS[0].giftPos.x,
+        y: OSUSOWAKE_SPOTS[0].giftPos.y,
+      },
+    ];
+    this.hangoutNextVisitSec = 34 + Math.random() * 14;
+    this.hangoutNextBroadcastSec = 48 + Math.random() * 18;
+    this.chefHangoutRoamTimer = 4.5;
+
+    this.hangoutTableTeas = [];
+    this.hangoutMikanPeels = [];
+    this.hangoutNpcCats = [];
+    this.babanuki.reset();
+
+    this.contributions.clear();
+    const hangoutSpawns: Record<PlayerSlot, GridPoint> = {
+      1: { x: 8, y: 24 },
+      2: { x: 11, y: 24 },
+      3: { x: 8, y: 21 },
+      4: { x: 11, y: 21 },
+    };
+
+    this.players = activeSlots.map((slot) => {
+      const sp = hangoutSpawns[slot] ?? PLAYER_SPAWNS[slot];
+      const requestedCat = slotCatIds[slot];
+      const catId =
+        requestedCat && isPlayableCatId(requestedCat) ? requestedCat : DEFAULT_PLAYER_CAT_ID;
+      return {
+        slot,
+        catId,
+        active: true,
+        x: sp.x,
+        y: sp.y,
+        vx: 0,
+        vy: 0,
+        inputX: 0,
+        inputY: 0,
+        facing: 1,
+        animTime: 0,
+        isMoving: false,
+        carry: { kind: 'empty' },
+        memos: [],
+        path: [],
+        pendingInteractTarget: null,
+        busyAction: null,
+        activeHint: null,
+        emote: null,
+        emoteCooldown: 0,
+        footstepAccum: 0,
+        seated: null,
+        speechText: null,
+        speechTimer: 0,
+      };
+    });
+
+    this.chef = {
+      x: 14,
+      y: 23,
+      facing: -1,
+      state: 'idle',
+      path: [],
+      activeOrderId: null,
+      activeCustomerUid: null,
+      actionTimer: 0,
+      animTime: 0,
+      bubbleText: 'いらっしゃいにゃ！お茶やみかんでゆっくりしていってね🍵',
+      bubbleTimer: 5.0,
+    };
+
+    this.customers = [];
+    this.trays = [];
+    this.chefOrders = [];
+    this.effects = [];
+    this.activeRegisterSession = null;
+    this.metrics = createEmptyMetrics();
+    this.tables = TABLES.map((t) => ({
+      tableId: t.id,
+      occupantUid: null,
+      dirty: false,
+      dirtySince: 0,
+      hasTeaCup: false,
+      hasServedMeal: false,
+      servedMenuChoice: null,
+    }));
+  }
+
   public isPlayerRegisterActive(): boolean {
+    if (this.mode === 'hangout') return false;
     return this.players.filter((p) => p.active).length >= 3;
   }
 
@@ -405,7 +578,20 @@ export class GameEngine {
 
     p.carry = { kind: 'empty' };
     p.busyAction = null;
+    p.seated = null;
+    p.speechText = null;
+    p.speechTimer = 0;
     p.active = false;
+
+    if (this.mode === 'hangout') {
+      if (this.babanuki.handleSlotDisconnected(slot)) {
+        this.hangoutNpcCats = [];
+        this.emitToast(`👋 ${slot}P が退出したためババ抜きを終了しました（また遊ぼうね♪）`);
+      } else {
+        this.emitToast(`👋 ${slot}P が退出しました`);
+      }
+      return;
+    }
 
     // Fail-safe: if team drops below 3 players, automatically hand register back over to Chef!
     if (wasManualRegister && !this.isPlayerRegisterActive()) {
@@ -612,12 +798,13 @@ export class GameEngine {
     const viewer = this.getPlayerBySlot(viewerSlot) ?? this.players[0];
     const nv = this.neighborVisitor;
     return {
+      mode: this.mode,
       phase: this.phase,
       elapsedSec: this.elapsedSec,
       remainingSec,
       makanaiRemainingSec: Math.max(0, this.makanaiTimer),
       clockText: this.getClockText(),
-      isLastOrder: remainingSec <= LAST_ORDER_REMAINING_SECONDS,
+      isLastOrder: this.mode === 'shift' && remainingSec <= LAST_ORDER_REMAINING_SECONDS,
       paused: this.paused,
       finished: this.finished,
       difficulty: this.difficulty,
@@ -638,6 +825,15 @@ export class GameEngine {
         : null,
       placedGifts: this.placedGifts,
       activeBroadcast: this.activeBroadcast,
+      hangout:
+        this.mode === 'hangout'
+          ? {
+              tableTeas: this.hangoutTableTeas,
+              mikanPeels: this.hangoutMikanPeels,
+              npcCats: this.hangoutNpcCats,
+              babanuki: this.babanuki.buildClientView(viewerSlot),
+            }
+          : null,
       player: viewer,
       players: this.players.filter((p) => p.active),
       chef: this.chef,
@@ -653,8 +849,39 @@ export class GameEngine {
     };
   }
 
-  /** Lightweight ~18–20Hz host-to-guest snapshot builder (compact JSON optimized for up to 4 players!) */
-  public buildNetSnapshot(): NetWorldSnapshot {
+  /** Lightweight ~18–20Hz host-to-guest snapshot builder (supports per-slot private Babanuki hands!) */
+  public buildNetSnapshotsForSlots(slots: PlayerSlot[]): Map<PlayerSlot, NetWorldSnapshot> {
+    const base = this.buildNetSnapshotCore(null);
+    const out = new Map<PlayerSlot, NetWorldSnapshot>();
+    for (const slot of slots) {
+      if (this.mode === 'hangout') {
+        out.set(slot, {
+          ...base,
+          hangout: {
+            tableTeas: this.hangoutTableTeas,
+            mikanPeels: this.hangoutMikanPeels.map((mp) => ({
+              ...mp,
+              remainingSec: Number(mp.remainingSec.toFixed(1)),
+            })),
+            npcCats: this.hangoutNpcCats.map((nc) => ({
+              ...nc,
+              animTime: Number(nc.animTime.toFixed(2)),
+            })),
+            babanuki: this.babanuki.buildClientView(slot),
+          },
+        });
+      } else {
+        out.set(slot, base);
+      }
+    }
+    return out;
+  }
+
+  public buildNetSnapshot(forSlot: PlayerSlot | null = null): NetWorldSnapshot {
+    return this.buildNetSnapshotCore(forSlot);
+  }
+
+  private buildNetSnapshotCore(forSlot: PlayerSlot | null): NetWorldSnapshot {
     const remainingSec = Math.max(0, SHIFT_DURATION_SECONDS - this.elapsedSec);
     const sounds = this.pendingNetSounds.splice(0, this.pendingNetSounds.length);
     const toast = this.pendingNetToast;
@@ -663,12 +890,13 @@ export class GameEngine {
 
     return {
       seq: ++this.netSeq,
+      mode: this.mode,
       phase: this.phase,
       elapsedSec: Number(this.elapsedSec.toFixed(2)),
       remainingSec: Number(remainingSec.toFixed(2)),
       makanaiRemainingSec: Number(Math.max(0, this.makanaiTimer).toFixed(1)),
       clockText: this.getClockText(),
-      isLastOrder: remainingSec <= LAST_ORDER_REMAINING_SECONDS,
+      isLastOrder: this.mode === 'shift' && remainingSec <= LAST_ORDER_REMAINING_SECONDS,
       paused: this.paused,
       finished: this.finished,
       mealsServed: this.metrics.mealsServed,
@@ -698,6 +926,21 @@ export class GameEngine {
             remainingSec: Number(this.activeBroadcast.remainingSec.toFixed(1)),
           }
         : null,
+      hangout:
+        this.mode === 'hangout'
+          ? {
+              tableTeas: this.hangoutTableTeas,
+              mikanPeels: this.hangoutMikanPeels.map((mp) => ({
+                ...mp,
+                remainingSec: Number(mp.remainingSec.toFixed(1)),
+              })),
+              npcCats: this.hangoutNpcCats.map((nc) => ({
+                ...nc,
+                animTime: Number(nc.animTime.toFixed(2)),
+              })),
+              babanuki: this.babanuki.buildClientView(forSlot),
+            }
+          : null,
       ...(this.finished && this.lastResult ? { resultData: this.lastResult } : {}),
       players: this.players
         .filter((p) => p.active)
@@ -726,6 +969,8 @@ export class GameEngine {
                 seq: p.emote.seq,
               }
             : null,
+          seated: p.seated,
+          speechText: p.speechText,
         })),
       chef: {
         x: Number(this.chef.x.toFixed(2)),
@@ -789,12 +1034,20 @@ export class GameEngine {
     this.triggerPlayerInteract(1);
   }
 
-  /** Any player (1P / 2P / 3P) interact trigger */
+  /** Any player (1P / 2P / 3P / 4P) interact trigger */
   public triggerPlayerInteract(slot: PlayerSlot): void {
     if (this.paused || this.finished || this.phase !== 'play') return;
     if (this.activeRegisterSession?.operatorSlot === slot) return;
     const p = this.getPlayerBySlot(slot);
     if (!p || p.busyAction) return;
+
+    if (this.mode === 'hangout') {
+      if (this.babanuki.isActive() && this.babanuki.hasSlot(slot)) return;
+      const hint = this.computeHangoutInteractHint(p);
+      if (!hint) return;
+      this.executeHangoutInteraction(p, hint.target);
+      return;
+    }
 
     const hint = this.computeNearestInteractHint(p);
     if (!hint) return;
@@ -807,11 +1060,16 @@ export class GameEngine {
     this.handlePlayerMapClick(1, worldX, worldY);
   }
 
-  /** Any player (1P / 2P / 3P) map tap/click */
+  /** Any player (1P / 2P / 3P / 4P) map tap/click */
   public handlePlayerMapClick(slot: PlayerSlot, worldX: number, worldY: number): void {
     if (this.paused || this.finished || this.phase !== 'play') return;
     const p = this.getPlayerBySlot(slot);
     if (!p) return;
+
+    if (this.mode === 'hangout') {
+      this.handleHangoutMapClick(p, worldX, worldY);
+      return;
+    }
 
     if (p.busyAction) {
       p.busyAction = null;
@@ -916,7 +1174,11 @@ export class GameEngine {
     if (closest.d <= 1.1) {
       p.path = [];
       p.pendingInteractTarget = null;
-      this.executeInteraction(p, target);
+      if (this.mode === 'hangout') {
+        this.executeHangoutInteraction(p, target);
+      } else {
+        this.executeInteraction(p, target);
+      }
       return;
     }
 
@@ -938,6 +1200,18 @@ export class GameEngine {
           p.emote = null;
         }
       }
+      if (p.speechTimer > 0) {
+        p.speechTimer -= dt;
+        if (p.speechTimer <= 0) {
+          p.speechText = null;
+        }
+      }
+    }
+
+    // ---- Hangout Mode ("まめな食堂で過ごすモード") ----
+    if (this.mode === 'hangout') {
+      this.updateHangout(dt);
+      return;
     }
 
     // ---- Post-Shift "Makanai Time" Phase ----
@@ -1228,6 +1502,18 @@ export class GameEngine {
       }
     }
 
+    // Hangout seated handling: stick/WASD stands up smoothly (unless actively playing Babanuki)
+    if (this.mode === 'hangout' && p.seated) {
+      const inBabanuki = this.babanuki.isActive() && this.babanuki.hasSlot(p.slot);
+      if (!inBabanuki && (Math.abs(kx) > 0.22 || Math.abs(ky) > 0.22)) {
+        this.standUpPlayer(p, false);
+      } else {
+        p.isMoving = false;
+        p.animTime += dt * 2.8;
+        return;
+      }
+    }
+
     if (p.busyAction) {
       p.isMoving = false;
       p.animTime += dt * 4;
@@ -1276,7 +1562,11 @@ export class GameEngine {
       if (p.path.length === 0 && p.pendingInteractTarget) {
         const target = p.pendingInteractTarget;
         p.pendingInteractTarget = null;
-        this.executeInteraction(p, target);
+        if (this.mode === 'hangout') {
+          this.executeHangoutInteraction(p, target);
+        } else {
+          this.executeInteraction(p, target);
+        }
       }
     } else {
       p.isMoving = false;
@@ -1365,6 +1655,7 @@ export class GameEngine {
       this.interactWithTable(p, target.tableId);
       return;
     }
+    if (target.kind !== 'station') return;
 
     const st = STATIONS.find((s) => s.id === target.stationId);
     if (!st) return;
@@ -2818,6 +3109,877 @@ export class GameEngine {
       return a.dist - b.dist;
     });
     return candidates[0].hint;
+  }
+
+  // =========================================================================
+  // Hangout Mode ("まめな食堂で過ごすモード") Simulation, Tea/Mikan & Babanuki
+  // =========================================================================
+
+  private setPlayerSpeech(p: PlayerEntity, text: string, duration = 2.6): void {
+    p.speechText = text;
+    p.speechTimer = duration;
+  }
+
+  private getPlayerDisplayName(p: PlayerEntity): string {
+    const baseName = getCatById(p.catId).name;
+    const activeCount = this.players.filter((pl) => pl.active).length;
+    return activeCount > 1 ? `${p.slot}P・${baseName}` : baseName;
+  }
+
+  private updateHangout(dt: number): void {
+    this.elapsedSec += dt;
+
+    // 1. Repeating gentle Neighbor Osusowake visits & Island PA broadcasts
+    this.updateHangoutNeighborAndBroadcast(dt);
+
+    // 2. Update Babanuki NPC turns & animate seated NPC cats
+    this.babanuki.update(dt, (sfx) => this.emitSound(sfx));
+    for (const npc of this.hangoutNpcCats) {
+      npc.animTime += dt * 3.0;
+    }
+
+    // 3. Auto-tidy mikan peels after 25s
+    for (let i = this.hangoutMikanPeels.length - 1; i >= 0; i--) {
+      this.hangoutMikanPeels[i].remainingSec -= dt;
+      if (this.hangoutMikanPeels[i].remainingSec <= 0) {
+        this.hangoutMikanPeels.splice(i, 1);
+      }
+    }
+
+    // 4. Update players (free walking / seated breathing)
+    for (const p of this.players) {
+      if (p.active) {
+        this.updateSinglePlayer(p, dt);
+      }
+    }
+
+    // 5. Update relaxed Chef strolling (or sitting at Babanuki table)
+    this.updateHangoutChef(dt);
+
+    // 6. Floating effects & contextual interaction hints
+    this.updateEffects(dt);
+    for (const p of this.players) {
+      if (p.active) {
+        p.activeHint = this.computeHangoutInteractHint(p);
+      }
+    }
+  }
+
+  private updateHangoutNeighborAndBroadcast(dt: number): void {
+    // Periodic Osusowake neighbor visits every ~65–95s!
+    if (!this.neighborVisitor && this.elapsedSec >= this.hangoutNextVisitSec) {
+      this.hangoutNextVisitSec = this.elapsedSec + 68 + Math.random() * 28;
+      const spotIdx = this.placedGifts.length % OSUSOWAKE_SPOTS.length;
+      const spot = OSUSOWAKE_SPOTS[spotIdx];
+      const giftKind: OsusowakeGiftKind = spotIdx === 0 ? 'mikan_box' : 'veggie_basket';
+      const activeCats = new Set(this.players.filter((p) => p.active).map((p) => p.catId));
+      const fresh = NEIGHBOR_CAT_CANDIDATES.filter((id) => !activeCats.has(id));
+      const pool = fresh.length > 0 ? fresh : NEIGHBOR_CAT_CANDIDATES;
+      const catId = pool[Math.floor(Math.random() * pool.length)];
+
+      const path = findPath(this.map.solid, ENTRANCE_SPAWN, spot.walkTarget);
+      this.neighborVisitor = {
+        uid: this.nextUid++,
+        catId,
+        giftKind,
+        spotId: spot.id,
+        x: ENTRANCE_SPAWN.x,
+        y: ENTRANCE_SPAWN.y,
+        facing: 1,
+        phase: 'entering',
+        timer: 0,
+        animTime: 0,
+        bubbleText: 'こんにちは〜おすそ分け持ってきたよ♪',
+        path,
+      };
+      this.emitSound('doorbell');
+    }
+
+    const nv = this.neighborVisitor;
+    if (nv) {
+      nv.animTime += dt * (nv.phase === 'greeting' ? 9.0 : 6.8);
+      const stepPath = (): boolean => {
+        if (nv.path.length === 0) return true;
+        const next = nv.path[0];
+        const dx = next.x - nv.x;
+        const dy = next.y - nv.y;
+        const dist = Math.hypot(dx, dy);
+        const step = 2.8 * dt;
+        if (dist <= step) {
+          nv.x = next.x;
+          nv.y = next.y;
+          nv.path.shift();
+        } else {
+          nv.x += (dx / dist) * step;
+          nv.y += (dy / dist) * step;
+        }
+        if (Math.abs(dx) > 0.02) nv.facing = dx < 0 ? -1 : 1;
+        return nv.path.length === 0;
+      };
+
+      if (nv.phase === 'entering') {
+        if (stepPath()) {
+          const spot = OSUSOWAKE_SPOTS[nv.spotId] ?? OSUSOWAKE_SPOTS[0];
+          // Avoid stacking duplicate gifts at the exact same spot
+          const alreadyAtSpot = this.placedGifts.some(
+            (g) => Math.hypot(g.x - spot.giftPos.x, g.y - spot.giftPos.y) < 0.6
+          );
+          if (!alreadyAtSpot) {
+            this.placedGifts.push({
+              id: this.nextGiftId++,
+              kind: nv.giftKind,
+              x: spot.giftPos.x,
+              y: spot.giftPos.y,
+            });
+          }
+          nv.phase = 'greeting';
+          nv.timer = 4.0;
+          nv.bubbleText = pickOsusowakeLine(nv.giftKind);
+          this.emitSound('osusowakeChime');
+          this.spawnEffect(spot.giftPos.x, spot.giftPos.y - 0.3, '💛 おすそ分けありがとう！', '#d97a2b');
+        }
+      } else if (nv.phase === 'greeting') {
+        nv.timer -= dt;
+        if (nv.timer <= 0) {
+          nv.phase = 'leaving';
+          nv.bubbleText = 'ゆっくりしていってね〜♪';
+          nv.path = findPath(this.map.solid, { x: Math.round(nv.x), y: Math.round(nv.y) }, ENTRANCE_EXIT);
+        }
+      } else if (nv.phase === 'leaving') {
+        if (stepPath()) {
+          this.neighborVisitor = null;
+        }
+      }
+    }
+
+    // Periodic gentle Island PA Broadcasts
+    if (!this.activeBroadcast && this.elapsedSec >= this.hangoutNextBroadcastSec) {
+      this.hangoutNextBroadcastSec = this.elapsedSec + 85 + Math.random() * 35;
+      this.activeBroadcast = {
+        id: this.nextBroadcastId++,
+        text: pickIslandBroadcastLine(),
+        remainingSec: 8.5,
+      };
+      this.emitSound('islandChime');
+    }
+    if (this.activeBroadcast) {
+      this.activeBroadcast.remainingSec -= dt;
+      if (this.activeBroadcast.remainingSec <= 0) {
+        this.activeBroadcast = null;
+      }
+    }
+  }
+
+  private updateHangoutChef(dt: number): void {
+    if (this.chef.bubbleTimer > 0) {
+      this.chef.bubbleTimer -= dt;
+      if (this.chef.bubbleTimer <= 0) {
+        this.chef.bubbleText = null;
+      }
+    }
+
+    // When Chef joined a Solo Babanuki game, keep Chef perched happily at the table!
+    if (this.babanuki.isActive() && this.babanuki.includesChef()) {
+      this.chef.path = [];
+      this.chef.state = 'idle';
+      this.chef.animTime += dt * 3.2;
+      return;
+    }
+
+    if (this.chef.path.length > 0) {
+      const next = this.chef.path[0];
+      const dx = next.x - this.chef.x;
+      const dy = next.y - this.chef.y;
+      const dist = Math.hypot(dx, dy);
+      const step = 2.2 * dt;
+      if (dist <= step) {
+        this.chef.x = next.x;
+        this.chef.y = next.y;
+        this.chef.path.shift();
+      } else {
+        this.chef.x += (dx / dist) * step;
+        this.chef.y += (dy / dist) * step;
+      }
+      if (Math.abs(dx) > 0.02) this.chef.facing = dx < 0 ? -1 : 1;
+      this.chef.animTime += dt * 7.2;
+      return;
+    }
+
+    this.chef.animTime += dt * 2.4;
+    this.chefHangoutRoamTimer -= dt;
+    if (this.chefHangoutRoamTimer <= 0) {
+      this.chefHangoutRoamTimer = 7.5 + Math.random() * 6.5;
+      const dest =
+        HANGOUT_CHEF_ROAM_POINTS[Math.floor(Math.random() * HANGOUT_CHEF_ROAM_POINTS.length)];
+      this.chef.path = findPath(
+        this.map.solid,
+        { x: Math.round(this.chef.x), y: Math.round(this.chef.y) },
+        dest
+      );
+    }
+  }
+
+  private getMikanSources(): Array<{ x: number; y: number; label: string }> {
+    // Permanent hall mikan stand (x=1, y=23) + any placed Osusowake mikan box
+    const sources: Array<{ x: number; y: number; label: string }> = [
+      { x: 1.5, y: 23.5, label: '島みかん箱' },
+    ];
+    for (const g of this.placedGifts) {
+      if (g.kind === 'mikan_box') {
+        sources.push({ x: g.x, y: g.y, label: 'おすそ分けみかん箱' });
+      }
+    }
+    return sources;
+  }
+
+  private isSeatOccupied(tableId: number, seatIndex: number, ignoreSlot?: PlayerSlot): boolean {
+    if (
+      this.players.some(
+        (pl) =>
+          pl.active &&
+          pl.slot !== ignoreSlot &&
+          pl.seated?.tableId === tableId &&
+          pl.seated?.seatIndex === seatIndex
+      )
+    ) {
+      return true;
+    }
+    if (this.hangoutNpcCats.some((n) => n.tableId === tableId && n.seatIndex === seatIndex)) {
+      return true;
+    }
+    return false;
+  }
+
+  private sitPlayerAtTable(p: PlayerEntity, tableId: number, preferredSeatIdx?: number): boolean {
+    const tbl = TABLES.find((t) => t.id === tableId);
+    if (!tbl || tbl.seats.length === 0) return false;
+
+    let bestIdx = -1;
+    if (
+      preferredSeatIdx !== undefined &&
+      preferredSeatIdx >= 0 &&
+      preferredSeatIdx < tbl.seats.length &&
+      !this.isSeatOccupied(tableId, preferredSeatIdx, p.slot)
+    ) {
+      bestIdx = preferredSeatIdx;
+    } else {
+      let bestDist = Infinity;
+      for (let i = 0; i < tbl.seats.length; i++) {
+        if (this.isSeatOccupied(tableId, i, p.slot)) continue;
+        const s = tbl.seats[i];
+        const d = Math.hypot(p.x - s.x, p.y - s.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+    }
+    if (bestIdx < 0) return false;
+
+    const seat = tbl.seats[bestIdx];
+    p.seated = { tableId, seatIndex: bestIdx };
+    p.x = seat.x;
+    p.y = seat.y;
+    p.path = [];
+    p.pendingInteractTarget = null;
+    p.isMoving = false;
+    p.facing = seat.facing === 'left' ? -1 : seat.facing === 'right' ? 1 : p.facing;
+    this.emitSound('orderPop');
+    this.setPlayerSpeech(p, 'よいしょっと♪', 1.6);
+    return true;
+  }
+
+  public standUpSlot(slot: PlayerSlot): void {
+    const p = this.getPlayerBySlot(slot);
+    if (!p || !p.seated) return;
+    if (this.babanuki.isActive() && this.babanuki.hasSlot(slot)) {
+      this.leaveBabanuki(slot);
+    }
+    this.standUpPlayer(p, true);
+  }
+
+  private standUpPlayer(p: PlayerEntity, playSound = true): void {
+    if (!p.seated) return;
+    const tbl = TABLES.find((t) => t.id === p.seated!.tableId);
+    p.seated = null;
+    if (tbl && tbl.interactTiles.length > 0) {
+      const closest = tbl.interactTiles.reduce(
+        (best, pt) => {
+          const d = Math.hypot(p.x - pt.x, p.y - pt.y);
+          return d < best.d ? { d, pt } : best;
+        },
+        { d: Infinity, pt: tbl.interactTiles[0] }
+      );
+      p.x = closest.pt.x;
+      p.y = closest.pt.y;
+    }
+    if (playSound) this.emitSound('footstep');
+  }
+
+  private placeHangoutTeaOnTable(p: PlayerEntity, tableId: number): void {
+    const tbl = TABLES.find((t) => t.id === tableId);
+    if (!tbl) return;
+    const existingOnTable = this.hangoutTableTeas.filter((t) => t.tableId === tableId);
+    if (existingOnTable.length >= 4) {
+      // Replace oldest teacup on this table cleanly so tabletop stays tidy
+      const oldest = existingOnTable[0];
+      const idx = this.hangoutTableTeas.findIndex((t) => t.id === oldest.id);
+      if (idx >= 0) this.hangoutTableTeas.splice(idx, 1);
+    }
+
+    const slotOrder = existingOnTable.length % 4;
+    const cx = tbl.x + tbl.w / 2;
+    const cz = tbl.y + tbl.h / 2;
+    const offsets: [number, number][] = [
+      [-0.36, -0.18],
+      [0.36, -0.18],
+      [-0.36, 0.22],
+      [0.36, 0.22],
+    ];
+    const [ox, oz] = offsets[slotOrder];
+    this.hangoutTableTeas.push({
+      id: this.nextHangoutPropId++,
+      tableId,
+      seatIndex: slotOrder,
+      x: Number((cx + ox).toFixed(2)),
+      y: Number((cz + oz).toFixed(2)),
+    });
+
+    p.carry = { kind: 'empty' };
+    this.setPlayerSpeech(p, 'お茶どうぞ〜🍵', 2.4);
+    this.emitSound('teaPour');
+    this.emitSound('get');
+    this.spawnEffect(cx + ox, cz + oz - 0.3, '🍵 ほっかほか〜', '#4d8a55');
+  }
+
+  private advanceMikanPeel(p: PlayerEntity): void {
+    if (p.carry.kind !== 'mikan') return;
+    if (p.carry.peelStage === 0) {
+      p.carry = { kind: 'mikan', peelStage: 1 };
+      this.setPlayerSpeech(p, 'ぽろっ…🍊', 2.0);
+      this.emitSound('orderPop');
+      this.spawnEffect(p.x + 0.5, p.y - 0.3, '🍊 ぽろっ', '#e68a2e');
+    } else if (p.carry.peelStage === 1) {
+      p.carry = { kind: 'mikan', peelStage: 2 };
+      this.setPlayerSpeech(p, 'ぽろぽろっ…🍊', 2.0);
+      this.emitSound('orderPop');
+      this.spawnEffect(p.x + 0.5, p.y - 0.3, '🍊 ぽろぽろっ', '#e68a2e');
+    } else {
+      // Stage 2 -> Eat delicious Osakishimojima mikan & leave cute peels on table/beside player!
+      p.carry = { kind: 'empty' };
+      this.setPlayerSpeech(p, 'もぐもぐ♪ あま〜い🍊', 2.8);
+      this.emitSound('get');
+      this.emitSound('emotePurr');
+      this.spawnEffect(p.x + 0.5, p.y - 0.35, '💛 もぐもぐ♪', '#e67e22');
+
+      let px = p.x + 0.5;
+      let py = p.y + 0.5;
+      let tid: number | null = null;
+      if (p.seated) {
+        const tbl = TABLES.find((t) => t.id === p.seated!.tableId);
+        if (tbl) {
+          tid = tbl.id;
+          px = tbl.x + tbl.w / 2 + (Math.random() - 0.5) * Math.max(0.4, tbl.w * 0.45);
+          py = tbl.y + tbl.h / 2 + (Math.random() - 0.5) * Math.max(0.3, tbl.h * 0.4);
+        }
+      }
+      if (this.hangoutMikanPeels.length >= 10) {
+        this.hangoutMikanPeels.shift();
+      }
+      this.hangoutMikanPeels.push({
+        id: this.nextHangoutPropId++,
+        x: Number(px.toFixed(2)),
+        y: Number(py.toFixed(2)),
+        tableId: tid,
+        remainingSec: 26,
+      });
+    }
+  }
+
+  private computeHangoutInteractHint(p: PlayerEntity): InteractHint | null {
+    if (this.babanuki.isActive() && this.babanuki.hasSlot(p.slot)) return null;
+
+    // 1. Seated interactions
+    if (p.seated) {
+      if (p.carry.kind === 'mikan') {
+        const stepTxt =
+          p.carry.peelStage === 0
+            ? 'みかんの皮をむく (1/3)'
+            : p.carry.peelStage === 1
+              ? 'もっとむく (2/3)'
+              : 'もぐもぐ食べる♪';
+        return {
+          label: '島みかん',
+          actionText: `🍊 ${stepTxt}`,
+          shortIcon: '🍊',
+          shortLabel: p.carry.peelStage === 2 ? '食べる' : '皮むき',
+          x: p.x + 0.5,
+          y: p.y - 0.3,
+          target: { kind: 'self' },
+        };
+      }
+      const hasTea = this.hangoutTableTeas.some((t) => t.tableId === p.seated!.tableId);
+      if (hasTea) {
+        return {
+          label: 'テーブルのお茶',
+          actionText: '🍵 お茶をひとくち飲む',
+          shortIcon: '🍵',
+          shortLabel: '飲む',
+          x: p.x + 0.5,
+          y: p.y - 0.3,
+          target: { kind: 'table', tableId: p.seated.tableId },
+        };
+      }
+      return {
+        label: '座席',
+        actionText: '🚶 立ち上がる',
+        shortIcon: '🚶',
+        shortLabel: '立つ',
+        x: p.x + 0.5,
+        y: p.y - 0.3,
+        target: { kind: 'self' },
+      };
+    }
+
+    // 2. Standing interactions
+    const candidates: Array<{ dist: number; priority: number; hint: InteractHint }> = [];
+
+    // 2a. Chat with Chef
+    const chefDist = Math.hypot(p.x - this.chef.x, p.y - this.chef.y);
+    if (chefDist <= 2.35) {
+      candidates.push({
+        dist: chefDist,
+        priority: 8,
+        hint: {
+          label: '料理長',
+          actionText: '🐾 料理長とおしゃべり',
+          shortIcon: '💬',
+          shortLabel: '話す',
+          x: this.chef.x + 0.5,
+          y: this.chef.y - 0.4,
+          target: { kind: 'chef' },
+        },
+      });
+    }
+
+    // 2b. Tea Bookshelves
+    for (const st of STATIONS) {
+      if (st.type !== 'tea_station') continue;
+      const d = Math.min(...st.interactTiles.map((pt) => Math.hypot(p.x - pt.x, p.y - pt.y)));
+      if (d > 1.45) continue;
+      if (p.carry.kind === 'empty') {
+        candidates.push({
+          dist: d,
+          priority: 9,
+          hint: {
+            label: 'お茶コーナー',
+            actionText: '🍵 温かいお茶を淹れる',
+            shortIcon: '🍵',
+            shortLabel: 'お茶',
+            x: st.x + st.w / 2,
+            y: st.y - 0.15,
+            target: { kind: 'station', stationId: st.id },
+          },
+        });
+      } else if (p.carry.kind === 'tea') {
+        candidates.push({
+          dist: d,
+          priority: 5,
+          hint: {
+            label: 'お茶コーナー',
+            actionText: '🍵 湯呑みを戻す',
+            shortIcon: '🍵',
+            shortLabel: '戻す',
+            x: st.x + st.w / 2,
+            y: st.y - 0.15,
+            target: { kind: 'station', stationId: st.id },
+          },
+        });
+      }
+    }
+
+    // 2c. Mikan stand & Osusowake mikan box
+    if (p.carry.kind === 'empty') {
+      for (const src of this.getMikanSources()) {
+        const d = Math.hypot(p.x + 0.5 - src.x, p.y + 0.5 - src.y);
+        if (d <= 2.15) {
+          candidates.push({
+            dist: d,
+            priority: 9,
+            hint: {
+              label: src.label,
+              actionText: '🍊 島みかんを1個もらう',
+              shortIcon: '🍊',
+              shortLabel: 'みかん',
+              x: src.x,
+              y: src.y - 0.3,
+              target: { kind: 'mikan_source', x: src.x, y: src.y },
+            },
+          });
+        }
+      }
+    }
+
+    // 2d. Tables (place tea OR sit on any chair/sofa!)
+    for (const tbl of TABLES) {
+      const d = Math.min(...tbl.interactTiles.map((pt) => Math.hypot(p.x - pt.x, p.y - pt.y)));
+      if (d > 1.35) continue;
+      if (p.carry.kind === 'tea') {
+        candidates.push({
+          dist: d,
+          priority: 10,
+          hint: {
+            label: tbl.label,
+            actionText: `${tbl.badge} テーブルにお茶を置く🍵`,
+            shortIcon: '🍵',
+            shortLabel: '置く',
+            x: tbl.x + tbl.w / 2,
+            y: tbl.y - 0.3,
+            target: { kind: 'table', tableId: tbl.id },
+          },
+        });
+      } else {
+        const hasFreeSeat = tbl.seats.some((_, idx) => !this.isSeatOccupied(tbl.id, idx, p.slot));
+        if (hasFreeSeat) {
+          candidates.push({
+            dist: d,
+            priority: p.carry.kind === 'mikan' ? 7 : 8,
+            hint: {
+              label: tbl.label,
+              actionText:
+                p.carry.kind === 'mikan'
+                  ? `${tbl.badge} 座ってみかんを食べる🪑`
+                  : `${tbl.badge} この席に座る🪑`,
+              shortIcon: '🪑',
+              shortLabel: '座る',
+              x: tbl.x + tbl.w / 2,
+              y: tbl.y - 0.3,
+              target: { kind: 'table', tableId: tbl.id },
+            },
+          });
+        }
+      }
+    }
+
+    // 2e. Holding mikan or tea anywhere else (standing peel / standing sip!)
+    if (p.carry.kind === 'mikan') {
+      const stepTxt =
+        p.carry.peelStage === 0
+          ? 'みかんの皮をむく (1/3)'
+          : p.carry.peelStage === 1
+            ? 'もっとむく (2/3)'
+            : 'もぐもぐ食べる♪';
+      candidates.push({
+        dist: 1.8,
+        priority: 6,
+        hint: {
+          label: '島みかん',
+          actionText: `🍊 ${stepTxt}`,
+          shortIcon: '🍊',
+          shortLabel: p.carry.peelStage === 2 ? '食べる' : '皮むき',
+          x: p.x + 0.5,
+          y: p.y - 0.3,
+          target: { kind: 'self' },
+        },
+      });
+    } else if (p.carry.kind === 'tea') {
+      candidates.push({
+        dist: 1.8,
+        priority: 4,
+        hint: {
+          label: '温かいお茶',
+          actionText: '🍵 ひとくち飲む',
+          shortIcon: '🍵',
+          shortLabel: '飲む',
+          x: p.x + 0.5,
+          y: p.y - 0.3,
+          target: { kind: 'self' },
+        },
+      });
+    }
+
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => {
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      return a.dist - b.dist;
+    });
+    return candidates[0].hint;
+  }
+
+  private executeHangoutInteraction(p: PlayerEntity, target: PendingTarget): void {
+    if (target.kind === 'self') {
+      if (p.carry.kind === 'mikan') {
+        this.advanceMikanPeel(p);
+      } else if (p.carry.kind === 'tea') {
+        this.setPlayerSpeech(p, 'あたたかい〜💛', 2.4);
+        this.emitSound('emotePurr');
+        this.spawnEffect(p.x + 0.5, p.y - 0.35, '💛 ほっこり〜', '#e08b3b');
+      } else if (p.seated) {
+        this.standUpPlayer(p, true);
+      }
+      return;
+    }
+
+    if (target.kind === 'chef') {
+      const line =
+        HANGOUT_CHEF_CHAT_LINES[Math.floor(Math.random() * HANGOUT_CHEF_CHAT_LINES.length)];
+      this.chef.bubbleText = line;
+      this.chef.bubbleTimer = 4.2;
+      this.chef.facing = p.x < this.chef.x ? -1 : 1;
+      this.emitSound('emotePurr');
+      this.setPlayerSpeech(p, 'にゃ〜♪', 1.8);
+      return;
+    }
+
+    if (target.kind === 'mikan_source') {
+      if (p.carry.kind === 'empty') {
+        p.carry = { kind: 'mikan', peelStage: 0 };
+        this.setPlayerSpeech(p, 'おいしそうな島みかん🍊', 2.4);
+        this.emitSound('orderPop');
+      }
+      return;
+    }
+
+    if (target.kind === 'station') {
+      const st = STATIONS.find((s) => s.id === target.stationId);
+      if (st?.type === 'tea_station') {
+        if (p.carry.kind === 'empty') {
+          p.carry = { kind: 'tea' };
+          this.setPlayerSpeech(p, 'お茶いれたよ🍵', 2.2);
+          this.emitSound('teaPour');
+        } else if (p.carry.kind === 'tea') {
+          p.carry = { kind: 'empty' };
+          this.emitSound('orderPop');
+        }
+      }
+      return;
+    }
+
+    if (target.kind === 'table') {
+      if (p.seated && p.seated.tableId === target.tableId) {
+        // Sip tea placed on this table!
+        this.setPlayerSpeech(p, 'ほっと一息〜💛', 2.6);
+        this.emitSound('emotePurr');
+        this.emitSound('teaPour');
+        this.spawnEffect(p.x + 0.5, p.y - 0.35, '💛 ほっこり〜', '#e08b3b');
+        return;
+      }
+
+      if (p.carry.kind === 'tea') {
+        this.placeHangoutTeaOnTable(p, target.tableId);
+      } else {
+        this.sitPlayerAtTable(p, target.tableId);
+      }
+    }
+  }
+
+  private handleHangoutMapClick(p: PlayerEntity, worldX: number, worldY: number): void {
+    if (this.babanuki.isActive() && this.babanuki.hasSlot(p.slot)) return;
+
+    const tx = Math.floor(worldX);
+    const ty = Math.floor(worldY);
+    if (tx < 0 || ty < 0 || tx >= MAP_COLS || ty >= MAP_ROWS) return;
+
+    // If seated and user taps elsewhere, stand up cleanly first!
+    if (p.seated) {
+      this.standUpPlayer(p, false);
+    }
+
+    // 1. Clicking Chef
+    if (Math.hypot(worldX - (this.chef.x + 0.5), worldY - (this.chef.y + 0.5)) <= 1.25) {
+      if (Math.hypot(p.x - this.chef.x, p.y - this.chef.y) <= 2.35) {
+        this.executeHangoutInteraction(p, { kind: 'chef' });
+      } else {
+        p.path = findPath(this.map.solid, p, { x: Math.round(this.chef.x), y: Math.round(this.chef.y) });
+        p.pendingInteractTarget = { kind: 'chef' };
+      }
+      return;
+    }
+
+    // 2. Clicking Mikan source
+    if (p.carry.kind === 'empty') {
+      for (const src of this.getMikanSources()) {
+        if (Math.hypot(worldX - src.x, worldY - src.y) <= 1.15) {
+          const approachTiles: GridPoint[] = [
+            { x: Math.round(src.x), y: Math.round(src.y) },
+            { x: Math.round(src.x) + 1, y: Math.round(src.y) },
+            { x: Math.round(src.x), y: Math.round(src.y) - 1 },
+            { x: Math.round(src.x), y: Math.round(src.y) + 1 },
+          ].filter((pt) => isWalkableTile(this.map.solid, pt.x, pt.y));
+          if (approachTiles.length > 0) {
+            this.walkAndInteract(p, { kind: 'mikan_source', x: src.x, y: src.y }, approachTiles);
+            return;
+          }
+        }
+      }
+    }
+
+    // 3. Clicking Tea Bookshelf
+    for (const st of STATIONS) {
+      if (
+        st.type === 'tea_station' &&
+        worldX >= st.x - 0.2 &&
+        worldX <= st.x + st.w + 0.2 &&
+        worldY >= st.y - 0.2 &&
+        worldY <= st.y + st.h + 0.2
+      ) {
+        this.walkAndInteract(p, { kind: 'station', stationId: st.id }, st.interactTiles);
+        return;
+      }
+    }
+
+    // 4. Clicking any Table / Chair / Sofa
+    for (const tbl of TABLES) {
+      const inTable =
+        worldX >= tbl.x - 0.35 &&
+        worldX <= tbl.x + tbl.w + 0.35 &&
+        worldY >= tbl.y - 0.85 &&
+        worldY <= tbl.y + tbl.h + (tbl.hasSofa ? 1.15 : 0.75);
+      if (inTable) {
+        this.walkAndInteract(p, { kind: 'table', tableId: tbl.id }, tbl.interactTiles);
+        return;
+      }
+    }
+
+    // 5. Walk freely to floor tile
+    p.path = findPath(this.map.solid, p, { x: tx, y: ty });
+    p.pendingInteractTarget = null;
+  }
+
+  // ---- Hangout Babanuki ("まめなババ抜き") Host-Authoritative Controls ----
+
+  public openBabanuki(slot: PlayerSlot): void {
+    if (this.mode !== 'hangout' || this.paused) return;
+    const p = this.getPlayerBySlot(slot);
+    if (!p || !p.seated) return;
+
+    const tableId = p.seated.tableId;
+    const tbl = TABLES.find((t) => t.id === tableId);
+    if (!tbl) return;
+
+    // If a finished round is on screen at this table, deal a fresh round!
+    if (this.babanuki.isActive() && this.babanuki.getPhase() === 'finished' && this.babanuki.hasSlot(slot)) {
+      this.babanuki.playAgain((s) => this.emitSound(s));
+      return;
+    }
+
+    if (this.babanuki.isActive()) return;
+
+    const activeHumans = this.players.filter((pl) => pl.active);
+    const seatedHere = activeHumans.filter((pl) => pl.seated?.tableId === tableId);
+
+    if (activeHumans.length === 1 || seatedHere.length >= 2) {
+      // Solo (summon Chef + island cat!) OR 2+ players already sitting at the same table -> start right away!
+      const humanInputs = seatedHere.map((pl) => ({
+        slot: pl.slot,
+        catId: pl.catId,
+        name: this.getPlayerDisplayName(pl),
+      }));
+      this.babanuki.startMatch(tableId, slot, humanInputs, tbl.seats.length, (s) => this.emitSound(s));
+      this.syncBabanukiNpcSeats(tableId);
+      this.emitToast(`🃏 テーブル${tbl.badge}で「まめなババ抜き」スタート！`);
+    } else {
+      // Multiplayer with only 1 player seated here -> send gentle room-wide invite!
+      this.babanuki.openInvite(tableId, {
+        slot: p.slot,
+        catId: p.catId,
+        name: this.getPlayerDisplayName(p),
+      });
+      this.emitSound('orderPop');
+      this.emitToast(`🃏 ${this.getPlayerDisplayName(p)} がテーブル${tbl.badge}でババ抜きに誘ってるよ！`);
+    }
+  }
+
+  public joinBabanuki(slot: PlayerSlot): void {
+    if (this.mode !== 'hangout' || !this.babanuki.isActive() || this.babanuki.getPhase() !== 'invite') {
+      return;
+    }
+    const p = this.getPlayerBySlot(slot);
+    if (!p) return;
+    const tableId = this.babanuki.getTableId();
+    if (p.seated?.tableId !== tableId) {
+      if (p.seated) this.standUpPlayer(p, false);
+      if (!this.sitPlayerAtTable(p, tableId)) {
+        this.emitToast('🪑 このテーブルは満席みたいにゃ！');
+        return;
+      }
+    }
+    if (
+      this.babanuki.joinInvite({
+        slot: p.slot,
+        catId: p.catId,
+        name: this.getPlayerDisplayName(p),
+      })
+    ) {
+      this.emitSound('get');
+    }
+  }
+
+  public startBabanukiNow(slot: PlayerSlot): void {
+    if (this.mode !== 'hangout' || !this.babanuki.isActive()) return;
+    if (this.babanuki.getPhase() === 'finished' && this.babanuki.hasSlot(slot)) {
+      this.babanuki.playAgain((s) => this.emitSound(s));
+      return;
+    }
+    if (this.babanuki.getPhase() !== 'invite' || !this.babanuki.hasSlot(slot)) return;
+    const tableId = this.babanuki.getTableId();
+    const tbl = TABLES.find((t) => t.id === tableId);
+    this.babanuki.startFromInvite(tbl?.seats.length ?? 3, (s) => this.emitSound(s));
+    this.syncBabanukiNpcSeats(tableId);
+  }
+
+  public drawBabanukiCard(slot: PlayerSlot, cardIndex: number): void {
+    if (this.mode !== 'hangout' || !this.babanuki.isActive()) return;
+    this.babanuki.humanDrawCard(slot, cardIndex, (s) => this.emitSound(s));
+  }
+
+  public leaveBabanuki(slot: PlayerSlot): void {
+    if (this.mode !== 'hangout' || !this.babanuki.isActive()) return;
+    if (!this.babanuki.hasSlot(slot) && slot !== 1) return;
+    this.babanuki.reset();
+    this.hangoutNpcCats = [];
+    this.emitSound('orderPop');
+    this.emitToast('🃏 また今度遊ぼうね♪');
+  }
+
+  private syncBabanukiNpcSeats(tableId: number): void {
+    this.hangoutNpcCats = [];
+    const tbl = TABLES.find((t) => t.id === tableId);
+    if (!tbl) return;
+
+    const findFreeSeat = (): number => {
+      for (let i = 0; i < tbl.seats.length; i++) {
+        if (!this.isSeatOccupied(tableId, i)) return i;
+      }
+      return 0;
+    };
+
+    if (this.babanuki.includesChef()) {
+      const idx = findFreeSeat();
+      const seat = tbl.seats[idx];
+      this.chef.x = seat.x;
+      this.chef.y = seat.y;
+      this.chef.path = [];
+      this.chef.bubbleText = 'ババ抜きよろしくにゃ🃏';
+      this.chef.bubbleTimer = 3.0;
+    }
+
+    for (const comp of this.babanuki.getNpcCompanions()) {
+      const idx = findFreeSeat();
+      const seat = tbl.seats[idx];
+      this.hangoutNpcCats.push({
+        uid: this.nextUid++,
+        catId: comp.catId,
+        name: comp.name,
+        tableId,
+        seatIndex: idx,
+        x: seat.x,
+        y: seat.y,
+        facing: seat.facing === 'left' ? -1 : 1,
+        animTime: Math.random() * 5,
+        bubbleText: 'まぜてにゃ♪',
+      });
+    }
   }
 }
 

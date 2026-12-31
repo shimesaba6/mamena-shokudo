@@ -12,6 +12,7 @@ import {
 import {
   buildCarryPropGroup,
   createDirtyDishesMesh,
+  createMikanPeelClusterMesh,
   createTeacupMesh,
   createTrayVisual,
   syncTrayVisual,
@@ -136,10 +137,14 @@ export class ThreeGameRenderer {
   private chefSmoothInit = false;
   private customerStands = new Map<number, SmoothCustEntry>();
 
-  // Dynamic 3D miniature dishes, Osusowake gifts & neighbor visitor
+  // Dynamic 3D miniature dishes, Osusowake gifts, Hangout props & neighbor visitor
   private trayVisuals = new Map<number, TrayVisualGroup>();
   private tableMiniatures = new Map<number, TableMiniatures>();
   private giftMeshes = new Map<number, THREE.Group>();
+  private hangoutTeaMeshes = new Map<number, THREE.Group>();
+  private hangoutPeelMeshes = new Map<number, THREE.Group>();
+  private hangoutNpcStands = new Map<number, CatStandHandle>();
+  private hangoutTeaSteamAccum = 0;
   private neighborVisual: {
     uid: number;
     stand: CatStandHandle;
@@ -302,6 +307,22 @@ export class ThreeGameRenderer {
     }
     this.giftMeshes.clear();
 
+    for (const tm of this.hangoutTeaMeshes.values()) {
+      this.scene.remove(tm);
+    }
+    this.hangoutTeaMeshes.clear();
+
+    for (const pm of this.hangoutPeelMeshes.values()) {
+      this.scene.remove(pm);
+    }
+    this.hangoutPeelMeshes.clear();
+
+    for (const st of this.hangoutNpcStands.values()) {
+      this.scene.remove(st.root);
+      disposeCatStand(st);
+    }
+    this.hangoutNpcStands.clear();
+
     if (this.neighborVisual) {
       this.scene.remove(this.neighborVisual.stand.root);
       disposeCatStand(this.neighborVisual.stand);
@@ -397,9 +418,10 @@ export class ThreeGameRenderer {
     this.syncCustomers(snap, dt, timeNow, isGuestInterpolated);
     this.syncNeighborAndGifts(snap, dt, timeNow, isGuestInterpolated);
 
-    // 5. Sync 3D miniature dishes on Tables & Kitchen Prep Counters + Makanai Feast on Table ③
+    // 5. Sync 3D miniature dishes on Tables & Kitchen Prep Counters + Makanai Feast + Hangout Props
     this.syncTablesAndTrays(snap, dt, timeNow);
     this.syncMakanaiFeast(snap, dt);
+    this.syncHangoutProps(snap, dt, timeNow);
 
     // 6. Sync local player's interaction highlight & click path
     this.syncHighlightsAndPath(snap, timeNow);
@@ -594,6 +616,84 @@ export class ThreeGameRenderer {
     }
   }
 
+  private syncHangoutProps(snap: GameSnapshot, dt: number, timeNow: number): void {
+    const ho = snap.mode === 'hangout' ? snap.hangout : null;
+
+    // 1. Placed Hangout Teacups on tables (with gentle steam!)
+    const activeTeaIds = new Set<number>();
+    if (ho) {
+      this.hangoutTeaSteamAccum += dt;
+      const emitSteamNow = this.hangoutTeaSteamAccum >= 0.65;
+      if (emitSteamNow) this.hangoutTeaSteamAccum = 0;
+
+      for (const tea of ho.tableTeas) {
+        activeTeaIds.add(tea.id);
+        let mesh = this.hangoutTeaMeshes.get(tea.id);
+        if (!mesh) {
+          mesh = createTeacupMesh();
+          mesh.scale.setScalar(1.18);
+          mesh.position.set(tea.x, 0.79, tea.y);
+          this.scene.add(mesh);
+          this.hangoutTeaMeshes.set(tea.id, mesh);
+        }
+        if (emitSteamNow && Math.random() < 0.55) {
+          this.particles.emitSteam(tea.x, 1.02, tea.y);
+        }
+      }
+    }
+    for (const [id, mesh] of this.hangoutTeaMeshes.entries()) {
+      if (!activeTeaIds.has(id)) {
+        this.scene.remove(mesh);
+        this.hangoutTeaMeshes.delete(id);
+      }
+    }
+
+    // 2. Cute Mikan Peels resting on table or floor
+    const activePeelIds = new Set<number>();
+    if (ho) {
+      for (const peel of ho.mikanPeels) {
+        activePeelIds.add(peel.id);
+        if (!this.hangoutPeelMeshes.has(peel.id)) {
+          const mesh = createMikanPeelClusterMesh();
+          mesh.position.set(peel.x, peel.tableId !== null ? 0.79 : 0.02, peel.y);
+          this.scene.add(mesh);
+          this.hangoutPeelMeshes.set(peel.id, mesh);
+        }
+      }
+    }
+    for (const [id, mesh] of this.hangoutPeelMeshes.entries()) {
+      if (!activePeelIds.has(id)) {
+        this.scene.remove(mesh);
+        this.hangoutPeelMeshes.delete(id);
+      }
+    }
+
+    // 3. Friendly Island NPC Cats sitting at the table during Solo Babanuki
+    const activeNpcIds = new Set<number>();
+    if (ho) {
+      for (const npc of ho.npcCats) {
+        activeNpcIds.add(npc.uid);
+        let st = this.hangoutNpcStands.get(npc.uid);
+        if (!st) {
+          st = createCatStand(npc.catId, 1.34, false);
+          this.scene.add(st.root);
+          this.hangoutNpcStands.set(npc.uid, st);
+        }
+        st.root.position.set(npc.x + 0.5, 0, npc.y + 0.5);
+        st.pivot.position.y = 0.16 + Math.abs(Math.sin(timeNow * 2.8 + npc.uid)) * 0.05;
+        st.pivot.rotation.z = Math.sin(timeNow * 2.2 + npc.uid) * 0.04;
+        st.pivot.scale.set(npc.facing < 0 ? -1 : 1, 1, 1);
+      }
+    }
+    for (const [uid, st] of this.hangoutNpcStands.entries()) {
+      if (!activeNpcIds.has(uid)) {
+        this.scene.remove(st.root);
+        disposeCatStand(st);
+        this.hangoutNpcStands.delete(uid);
+      }
+    }
+  }
+
   private updateCamera(snap: GameSnapshot, dt: number, localSlot: PlayerSlot): void {
     const isMakanai = snap.phase === 'makanai';
     const localPv = this.playerVisuals.get(localSlot);
@@ -722,7 +822,8 @@ export class ThreeGameRenderer {
         }
       }
 
-      pv.stand.pivot.position.y = (isMakanai ? 0.14 : 0) + hop;
+      const isSeatedPose = isMakanai || Boolean(p.seated);
+      pv.stand.pivot.position.y = (isSeatedPose ? 0.16 : 0) + hop;
       pv.stand.pivot.rotation.z = tilt;
       pv.stand.pivot.rotation.x = bowPitch;
       pv.stand.pivot.scale.set(p.facing < 0 ? -1 : 1, 1, 1);
@@ -760,9 +861,11 @@ export class ThreeGameRenderer {
       const carryKey =
         p.carry.kind === 'side'
           ? `side:${p.carry.sideType}`
-          : p.carry.kind === 'tray_ready'
-            ? `tray:${p.carry.tableId}:${p.carry.menuChoice}`
-            : p.carry.kind;
+          : p.carry.kind === 'mikan'
+            ? `mikan:${p.carry.peelStage}`
+            : p.carry.kind === 'tray_ready'
+              ? `tray:${p.carry.tableId}:${p.carry.menuChoice}`
+              : p.carry.kind;
       if (carryKey !== pv.lastCarryKey) {
         pv.lastCarryKey = carryKey;
         while (pv.stand.carryMount.children.length > 0) {
@@ -1222,6 +1325,12 @@ export class ThreeGameRenderer {
         const em = emoteMap[pl.emote.kind];
         const emY = snap.players.length > 1 ? 2.38 : 1.92;
         addTarget(`player-emote-${pl.slot}`, px, emY, pz, null, em);
+      } else if (pl.speechText) {
+        const spY = snap.players.length > 1 ? 2.35 : 1.88;
+        addTarget(`player-speech-${pl.slot}`, px, spY, pz, null, {
+          text: pl.speechText,
+          tone: 'speech',
+        });
       }
     }
 
@@ -1237,13 +1346,23 @@ export class ThreeGameRenderer {
       );
     }
 
-    // In Makanai Time, keep the postcard clean: Chef bubble + Player tags/emotes + Floating texts only!
-    if (snap.phase === 'makanai') {
+    // In Makanai Time OR Hangout Mode, keep the view super calm & cozy (zero urgent edge markers!)
+    if (snap.phase === 'makanai' || snap.mode === 'hangout') {
       if (snap.chef.bubbleText) {
-        addTarget('chef-makanai', this.chefSmoothX, 1.95, this.chefSmoothZ, null, {
+        addTarget('chef-cozy', this.chefSmoothX, 1.95, this.chefSmoothZ, null, {
           text: snap.chef.bubbleText,
           tone: 'chef',
         });
+      }
+      if (snap.mode === 'hangout' && snap.hangout) {
+        for (const npc of snap.hangout.npcCats) {
+          if (npc.bubbleText) {
+            addTarget(`npc-${npc.uid}`, npc.x + 0.5, 1.85, npc.y + 0.5, null, {
+              text: npc.bubbleText,
+              tone: 'play',
+            });
+          }
+        }
       }
       for (const ef of snap.effects) {
         const ep = this.projectWorld(ef.x, 1.85 + (1 - ef.life / ef.maxLife) * 0.7, ef.y);
