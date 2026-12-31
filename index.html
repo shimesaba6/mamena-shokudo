@@ -44,7 +44,10 @@
             <button class="title-fs-btn btn-exit-virtual-landscape hidden" type="button" title="回転を戻す">🔄 縦に戻す</button>
             <button id="btn-fullscreen-title" class="title-fs-btn" type="button" title="全画面表示の切り替え">⛶ 全画面</button>
           </div>
-          <div class="title-badge">広島県・大崎下島 古民家3Dジオラマ接客シミュレーション</div>
+          <div class="title-badge-row">
+            <div class="title-badge">広島県・大崎下島 古民家3Dジオラマ接客シミュレーション</div>
+            <div id="title-weather-badge" class="weather-badge">☀ 大崎下島・晴れ（冬）</div>
+          </div>
           <h1 class="title-logo">まめな食堂</h1>
           <p class="title-subtitle">〜島ねこたちと過ごす、ほのぼのランチの5分間〜</p>
 
@@ -294,35 +297,44 @@
           <!-- 左上：大きくて見やすいオーバークック風 進行中注文伝票 -->
           <div id="hud-tickets" class="hud-tickets"></div>
 
-          <!-- 右上：時計＆スコア 最小丸角バッジ＋操作アイコン -->
-          <div class="hud-top-right">
-            <div class="hud-status-pill">
-              <div class="hud-time-block">
-                <span class="hud-hourglass">⏳</span>
-                <div class="hud-time-info">
-                  <div class="hud-time-nums">
-                    <strong id="hud-remaining">05:00</strong>
-                    <span id="hud-clock" class="hud-clock-sub">11:30</span>
-                  </div>
-                  <div class="hud-mini-bar">
-                    <div class="hud-mini-bar-fill" id="hud-time-bar"></div>
+          <!-- 中央上：のんびり島内放送テロップ（放送中のみふわっと表示） -->
+          <div id="island-broadcast-bar" class="island-broadcast-bar hidden" role="status" aria-live="polite">
+            <span class="ib-icon">📢</span>
+            <span id="island-broadcast-text" class="ib-text"></span>
+          </div>
+
+          <!-- 右上：時計＆スコア 最小丸角バッジ＋操作アイコン＋控えめ天気バッジ -->
+          <div class="hud-top-right" id="hud-top-right">
+            <div class="hud-top-right-row">
+              <div class="hud-status-pill">
+                <div class="hud-time-block">
+                  <span class="hud-hourglass">⏳</span>
+                  <div class="hud-time-info">
+                    <div class="hud-time-nums">
+                      <strong id="hud-remaining">05:00</strong>
+                      <span id="hud-clock" class="hud-clock-sub">11:30</span>
+                    </div>
+                    <div class="hud-mini-bar">
+                      <div class="hud-mini-bar-fill" id="hud-time-bar"></div>
+                    </div>
                   </div>
                 </div>
+                <div class="hud-divider"></div>
+                <div class="hud-score-block" title="本日の提供数">
+                  <span>🍽️</span>
+                  <strong id="hud-served">0</strong>
+                </div>
               </div>
-              <div class="hud-divider"></div>
-              <div class="hud-score-block" title="本日の提供数">
-                <span>🍽️</span>
-                <strong id="hud-served">0</strong>
-              </div>
-            </div>
 
-            <div class="hud-icon-group">
-              <button id="btn-peek-menu" class="hud-circle-btn" title="本日のメニューを見る">📋</button>
-              <button id="btn-toggle-bgm" class="hud-circle-btn" title="BGM・効果音 オン／オフ">🔊</button>
-              <button id="btn-fullscreen-play" class="hud-circle-btn" title="全画面表示の切り替え">⛶</button>
-              <button class="hud-circle-btn btn-exit-virtual-landscape hidden" type="button" title="仮想横向きを解除">🔄</button>
-              <button id="btn-pause" class="hud-circle-btn" title="一時停止">⏸</button>
+              <div class="hud-icon-group">
+                <button id="btn-peek-menu" class="hud-circle-btn" title="本日のメニューを見る">📋</button>
+                <button id="btn-toggle-bgm" class="hud-circle-btn" title="BGM・効果音 オン／オフ">🔊</button>
+                <button id="btn-fullscreen-play" class="hud-circle-btn" title="全画面表示の切り替え">⛶</button>
+                <button class="hud-circle-btn btn-exit-virtual-landscape hidden" type="button" title="仮想横向きを解除">🔄</button>
+                <button id="btn-pause" class="hud-circle-btn" title="一時停止">⏸</button>
+              </div>
             </div>
+            <div id="hud-weather-badge" class="hud-weather-badge">☀ 晴れ（冬）</div>
           </div>
 
           <!-- クリック時だけ開くミニ黒板ポップオーバー -->
@@ -387,6 +399,39 @@
               <span id="touch-action-icon" class="ta-icon">🐾</span>
               <span id="touch-action-label" class="ta-label">アクション</span>
             </button>
+          </div>
+
+          <!-- チャットなしの「ねこ鳴き声アクション」3ボタン（営業中・まかないタイム共通で使用可！） -->
+          <div id="emote-bar" class="emote-bar" aria-label="ねこ鳴き声アクション">
+            <button id="btn-emote-meow" class="emote-btn" data-emote="meow" type="button" title="にゃー（キー1）">
+              <span class="em-ic">🐾</span>
+              <span class="em-lb">にゃー</span>
+            </button>
+            <button id="btn-emote-purr" class="emote-btn" data-emote="purr" type="button" title="ごろごろ（キー2）">
+              <span class="em-ic">💛</span>
+              <span class="em-lb">ごろごろ</span>
+            </button>
+            <button id="btn-emote-bow" class="emote-btn" data-emote="bow" type="button" title="ぺこり（キー3）">
+              <span class="em-ic">🙇</span>
+              <span class="em-lb">ぺこり</span>
+            </button>
+          </div>
+
+          <!-- 営業後の「みんなでまかないタイム」オーバーレイ -->
+          <div id="makanai-overlay" class="makanai-overlay hidden">
+            <div class="makanai-top-banner">
+              <span>🍽️</span>
+              <strong>まかないタイム</strong>
+              <span class="makanai-sub">〜 本日のランチ営業おつかれさまにゃ！ 〜</span>
+            </div>
+            <div class="makanai-bottom-right">
+              <button id="btn-skip-makanai" class="btn-skip-makanai" type="button">
+                リザルトへ進む ▶
+              </button>
+              <div id="makanai-guest-pill" class="makanai-guest-pill hidden">
+                🍽️ まかないタイム中…
+              </div>
+            </div>
           </div>
 
           <div id="toast-banner" class="toast-banner hidden"></div>

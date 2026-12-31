@@ -10,6 +10,17 @@ import {
   SHIFT_DURATION_SECONDS,
 } from '../data/difficulty';
 import {
+  NEIGHBOR_CAT_CANDIDATES,
+  OSUSOWAKE_SPOTS,
+  pickIslandBroadcastLine,
+  pickOsusowakeLine,
+  type OsusowakeGiftKind,
+} from '../data/islandEvents';
+import {
+  createDefaultEnvironment,
+  type IslandEnvironment,
+} from '../data/islandWeather';
+import {
   getRegisterDialogueById,
   LOCAL_PRICE_YEN,
   REGISTER_BROWSE_LINES,
@@ -33,9 +44,11 @@ import {
   type MapData,
 } from '../data/mapLayout';
 import type { SoundEffectKey, SoundEngine } from '../audio/soundEngine';
-import type { NetWorldSnapshot } from '../net/protocol';
+import type { NetNeighborState, NetWorldSnapshot } from '../net/protocol';
 import type {
+  ActiveBroadcastState,
   ActiveRegisterSession,
+  CatEmoteKind,
   ChefEntity,
   ChefOrder,
   CustomerEntity,
@@ -45,10 +58,13 @@ import type {
   EvaluationResult,
   FloatingEffect,
   GameMetrics,
+  GamePhase,
   GridPoint,
   InteractHint,
   KitchenTray,
+  NeighborVisitorState,
   PendingTarget,
+  PlacedGift,
   PlayerContribution,
   PlayerEntity,
   PlayerSlot,
@@ -60,17 +76,25 @@ import type {
 import { createEmptyMetrics, evaluateShift } from './evaluator';
 import { findBestPathToAny, findPath, isWalkableTile } from './pathfinding';
 
+export const MAKANAI_DURATION_SECONDS = 9.5;
+
 export interface GameSnapshot {
+  phase: GamePhase;
   elapsedSec: number;
   remainingSec: number;
+  makanaiRemainingSec: number;
   clockText: string;
   isLastOrder: boolean;
   paused: boolean;
   finished: boolean;
   difficulty: DifficultyConfig;
   menu: DailyMenu;
+  environment: IslandEnvironment;
+  neighborVisitor: NetNeighborState | null;
+  placedGifts: PlacedGift[];
+  activeBroadcast: ActiveBroadcastState | null;
   player: PlayerEntity; // Active local viewer's player (defaults to 1P on host/solo)
-  players: PlayerEntity[]; // All 1..3 players in session
+  players: PlayerEntity[]; // All 1..4 players in session
   chef: ChefEntity;
   customers: CustomerEntity[];
   tables: TableRuntime[];
@@ -89,8 +113,11 @@ export class GameEngine {
 
   public difficulty: DifficultyConfig = DIFFICULTIES.normal;
   public menu!: DailyMenu;
+  public environment: IslandEnvironment = createDefaultEnvironment();
 
+  public phase: GamePhase = 'play';
   public elapsedSec = 0;
+  public makanaiTimer = 0;
   public paused = false;
   public finished = false;
   public lastOrderAnnounced = false;
@@ -104,10 +131,21 @@ export class GameEngine {
   public effects: FloatingEffect[] = [];
   public metrics: GameMetrics = createEmptyMetrics();
   public activeRegisterSession: ActiveRegisterSession | null = null;
+  public neighborVisitor: NeighborVisitorState | null = null;
+  public placedGifts: PlacedGift[] = [];
+  public activeBroadcast: ActiveBroadcastState | null = null;
   public lastResult: EvaluationResult | null = null;
 
+  private pendingResult: EvaluationResult | null = null;
   private contributions = new Map<PlayerSlot, PlayerContribution>();
   private shiftPlayerCount = 1;
+  private nextEmoteSeq = 1;
+  private nextGiftId = 1;
+  private nextBroadcastId = 1;
+  private osusowakeSchedule: number[] = [];
+  private osusowakeIndex = 0;
+  private broadcastTriggerSec = 65;
+  private broadcastTriggered = false;
 
   private keysHeld = new Set<string>();
   private analogX = 0;
@@ -142,6 +180,10 @@ export class GameEngine {
   ): void {
     this.toastCallback = onToast;
     this.finishCallback = onFinish;
+  }
+
+  public setEnvironment(env: IslandEnvironment): void {
+    this.environment = { ...env };
   }
 
   public startNewShift(
@@ -191,10 +233,13 @@ export class GameEngine {
     }
 
     this.menu = menu;
+    this.phase = 'play';
     this.elapsedSec = 0;
+    this.makanaiTimer = 0;
     this.paused = false;
     this.finished = false;
     this.lastResult = null;
+    this.pendingResult = null;
     this.shiftPlayerCount = pCount;
     this.lastOrderAnnounced = false;
     this.keysHeld.clear();
@@ -202,6 +247,9 @@ export class GameEngine {
     this.nextUid = 1;
     this.nextOrderId = 1;
     this.nextEffectId = 1;
+    this.nextEmoteSeq = 1;
+    this.nextGiftId = 1;
+    this.nextBroadcastId = 1;
     this.netSeq = 0;
     this.spawnTimer = this.difficulty.initialSpawnDelay;
     this.wasAtCapacity = false;
@@ -209,6 +257,17 @@ export class GameEngine {
     this.analogY = 0;
     this.pendingNetSounds = [];
     this.pendingNetToast = null;
+
+    // Schedule 1–2 cozy Osusowake neighbor visits & 1 nostalgic Island PA Broadcast per shift!
+    const visit1 = 22 + Math.random() * 14;
+    const visit2 = 140 + Math.random() * 35;
+    this.osusowakeSchedule = Math.random() < 0.7 ? [visit1, visit2] : [visit1];
+    this.osusowakeIndex = 0;
+    this.broadcastTriggerSec = 52 + Math.random() * 24;
+    this.broadcastTriggered = false;
+    this.neighborVisitor = null;
+    this.placedGifts = [];
+    this.activeBroadcast = null;
 
     this.contributions.clear();
     this.players = activeSlots.map((slot) => {
@@ -245,6 +304,8 @@ export class GameEngine {
         pendingInteractTarget: null,
         busyAction: null,
         activeHint: null,
+        emote: null,
+        emoteCooldown: 0,
         footstepAccum: 0,
       };
     });
@@ -407,23 +468,135 @@ export class GameEngine {
     }
   }
 
-  public finishShiftNow(): EvaluationResult {
-    if (this.finished && this.lastResult) {
-      return this.lastResult;
-    }
-    this.finished = true;
-    this.paused = false;
-    this.activeRegisterSession = null;
-    const result = evaluateShift(
+  /** Chat-free cat emote action ('meow' / 'purr' / 'bow') with 1.5s cooldown per player (works during Play & Makanai!) */
+  public triggerPlayerEmote(slot: PlayerSlot, kind: CatEmoteKind): boolean {
+    if (this.finished || this.paused) return false;
+    const p = this.getPlayerBySlot(slot);
+    if (!p || p.emoteCooldown > 0) return false;
+
+    p.emote = {
+      kind,
+      remainingSec: 2.0,
+      seq: this.nextEmoteSeq++,
+    };
+    p.emoteCooldown = 1.5;
+
+    const soundKey: SoundEffectKey =
+      kind === 'meow' ? 'emoteMeow' : kind === 'purr' ? 'emotePurr' : 'emoteBow';
+    this.emitSound(soundKey);
+    return true;
+  }
+
+  /** Begin ~9.5s warm post-shift "Makanai Time" around Table ③ before showing Result screen! */
+  public startMakanaiTime(): void {
+    if (this.phase !== 'play') return;
+
+    // Freeze shift metrics immediately so post-shift relaxation never affects scores
+    this.pendingResult = evaluateShift(
       this.metrics,
       this.difficulty,
       this.shiftPlayerCount,
       Array.from(this.contributions.values())
     );
+
+    this.phase = 'makanai';
+    this.makanaiTimer = MAKANAI_DURATION_SECONDS;
+    this.paused = false;
+    this.activeRegisterSession = null;
+    this.activeBroadcast = null;
+    this.neighborVisitor = null;
+
+    // All remaining customers leave happily
+    for (const c of this.customers) {
+      if (c.state !== 'leaving') {
+        c.state = 'leaving';
+        c.registerQueueSlot = -1;
+        c.bubbleText = 'ごちそうさまにゃ〜！';
+        c.bubbleTimer = 2.6;
+        c.path = findPath(this.map.solid, c, ENTRANCE_EXIT);
+      }
+    }
+
+    // Clear Table ③ (big sofa table) to lay out the steaming Makanai feast!
+    const tbl3 = this.tables.find((t) => t.tableId === 3);
+    if (tbl3) {
+      tbl3.occupantUid = null;
+      tbl3.dirty = false;
+      tbl3.hasTeaCup = true;
+      tbl3.hasServedMeal = false;
+      tbl3.servedMenuChoice = null;
+    }
+
+    // Gather Chef & all active players (1P..4P) around Table ③ (x=2..5, y=18..19, sofa at y=20)
+    this.chef.x = 3.85;
+    this.chef.y = 17.05;
+    this.chef.facing = 1;
+    this.chef.state = 'idle';
+    this.chef.path = [];
+    this.chef.bubbleText = 'おつかれさまにゃ！みんなでまかない食べよう🍽️';
+    this.chef.bubbleTimer = 99;
+
+    const makanaiSeats: Record<PlayerSlot, { x: number; y: number; facing: number }> = {
+      1: { x: 2.35, y: 17.15, facing: 1 },
+      2: { x: 5.25, y: 17.15, facing: -1 },
+      3: { x: 2.75, y: 20.2, facing: 1 },
+      4: { x: 4.85, y: 20.2, facing: -1 },
+    };
+
+    for (const p of this.players) {
+      if (!p.active) continue;
+      const seat = makanaiSeats[p.slot];
+      p.x = seat.x;
+      p.y = seat.y;
+      p.facing = seat.facing;
+      p.vx = 0;
+      p.vy = 0;
+      p.inputX = 0;
+      p.inputY = 0;
+      p.isMoving = false;
+      p.carry = { kind: 'empty' };
+      p.memos = [];
+      p.path = [];
+      p.pendingInteractTarget = null;
+      p.busyAction = null;
+      p.activeHint = null;
+    }
+
+    this.emitSound('dishReadyBell');
+    this.emitToast('🍽️ 本日のランチ営業おしまい！みんなでまかないタイム♪');
+  }
+
+  /** Complete Makanai Time and transition everyone to Result screen */
+  public finishMakanaiNow(): EvaluationResult {
+    if (this.finished && this.lastResult) {
+      return this.lastResult;
+    }
+    const result =
+      this.pendingResult ??
+      evaluateShift(
+        this.metrics,
+        this.difficulty,
+        this.shiftPlayerCount,
+        Array.from(this.contributions.values())
+      );
+    this.phase = 'result';
+    this.finished = true;
+    this.paused = false;
+    this.activeRegisterSession = null;
     this.lastResult = result;
     this.emitSound('resultFanfare');
     this.finishCallback?.(result);
     return result;
+  }
+
+  /** End shift early (from pause menu) -> enters Makanai Time cleanly, or finishes if already in Makanai */
+  public finishShiftNow(): void {
+    if (this.finished) return;
+    if (this.phase === 'play') {
+      this.startMakanaiTime();
+    } else if (this.phase === 'makanai') {
+      this.finishMakanaiNow();
+    }
   }
 
   public getClockText(): string {
@@ -437,15 +610,34 @@ export class GameEngine {
   public getSnapshot(viewerSlot: PlayerSlot = 1): GameSnapshot {
     const remainingSec = Math.max(0, SHIFT_DURATION_SECONDS - this.elapsedSec);
     const viewer = this.getPlayerBySlot(viewerSlot) ?? this.players[0];
+    const nv = this.neighborVisitor;
     return {
+      phase: this.phase,
       elapsedSec: this.elapsedSec,
       remainingSec,
+      makanaiRemainingSec: Math.max(0, this.makanaiTimer),
       clockText: this.getClockText(),
       isLastOrder: remainingSec <= LAST_ORDER_REMAINING_SECONDS,
       paused: this.paused,
       finished: this.finished,
       difficulty: this.difficulty,
       menu: this.menu,
+      environment: this.environment,
+      neighborVisitor: nv
+        ? {
+            uid: nv.uid,
+            catId: nv.catId,
+            giftKind: nv.giftKind,
+            x: nv.x,
+            y: nv.y,
+            facing: nv.facing,
+            phase: nv.phase,
+            animTime: nv.animTime,
+            bubbleText: nv.bubbleText,
+          }
+        : null,
+      placedGifts: this.placedGifts,
+      activeBroadcast: this.activeBroadcast,
       player: viewer,
       players: this.players.filter((p) => p.active),
       chef: this.chef,
@@ -455,7 +647,7 @@ export class GameEngine {
       chefOrders: this.chefOrders,
       effects: this.effects,
       metrics: this.metrics,
-      activeHint: viewer?.activeHint ?? null,
+      activeHint: this.phase === 'play' ? viewer?.activeHint ?? null : null,
       playerRegisterMode: this.isPlayerRegisterActive(),
       registerSession: this.activeRegisterSession,
     };
@@ -467,12 +659,14 @@ export class GameEngine {
     const sounds = this.pendingNetSounds.splice(0, this.pendingNetSounds.length);
     const toast = this.pendingNetToast;
     this.pendingNetToast = null;
+    const nv = this.neighborVisitor;
 
     return {
       seq: ++this.netSeq,
-      phase: this.finished ? 'result' : 'play',
+      phase: this.phase,
       elapsedSec: Number(this.elapsedSec.toFixed(2)),
       remainingSec: Number(remainingSec.toFixed(2)),
+      makanaiRemainingSec: Number(Math.max(0, this.makanaiTimer).toFixed(1)),
       clockText: this.getClockText(),
       isLastOrder: remainingSec <= LAST_ORDER_REMAINING_SECONDS,
       paused: this.paused,
@@ -482,6 +676,28 @@ export class GameEngine {
       totalSalesYen: this.metrics.totalSalesYen,
       playerRegisterMode: this.isPlayerRegisterActive(),
       registerSession: this.activeRegisterSession,
+      environment: this.environment,
+      neighborVisitor: nv
+        ? {
+            uid: nv.uid,
+            catId: nv.catId,
+            giftKind: nv.giftKind,
+            x: Number(nv.x.toFixed(2)),
+            y: Number(nv.y.toFixed(2)),
+            facing: nv.facing,
+            phase: nv.phase,
+            animTime: Number(nv.animTime.toFixed(2)),
+            bubbleText: nv.bubbleText,
+          }
+        : null,
+      placedGifts: this.placedGifts,
+      activeBroadcast: this.activeBroadcast
+        ? {
+            id: this.activeBroadcast.id,
+            text: this.activeBroadcast.text,
+            remainingSec: Number(this.activeBroadcast.remainingSec.toFixed(1)),
+          }
+        : null,
       ...(this.finished && this.lastResult ? { resultData: this.lastResult } : {}),
       players: this.players
         .filter((p) => p.active)
@@ -502,7 +718,14 @@ export class GameEngine {
                 progress: Number(p.busyAction.progress.toFixed(2)),
               }
             : null,
-          activeHint: p.activeHint,
+          activeHint: this.phase === 'play' ? p.activeHint : null,
+          emote: p.emote
+            ? {
+                kind: p.emote.kind,
+                remainingSec: Number(p.emote.remainingSec.toFixed(2)),
+                seq: p.emote.seq,
+              }
+            : null,
         })),
       chef: {
         x: Number(this.chef.x.toFixed(2)),
@@ -568,7 +791,7 @@ export class GameEngine {
 
   /** Any player (1P / 2P / 3P) interact trigger */
   public triggerPlayerInteract(slot: PlayerSlot): void {
-    if (this.paused || this.finished) return;
+    if (this.paused || this.finished || this.phase !== 'play') return;
     if (this.activeRegisterSession?.operatorSlot === slot) return;
     const p = this.getPlayerBySlot(slot);
     if (!p || p.busyAction) return;
@@ -586,7 +809,7 @@ export class GameEngine {
 
   /** Any player (1P / 2P / 3P) map tap/click */
   public handlePlayerMapClick(slot: PlayerSlot, worldX: number, worldY: number): void {
-    if (this.paused || this.finished) return;
+    if (this.paused || this.finished || this.phase !== 'play') return;
     const p = this.getPlayerBySlot(slot);
     if (!p) return;
 
@@ -705,6 +928,34 @@ export class GameEngine {
     if (this.paused || this.finished) return;
     const dt = Math.min(0.05, Math.max(0, dtRaw));
 
+    // Tick per-player emote timers & cooldowns in BOTH 'play' and 'makanai'!
+    for (const p of this.players) {
+      if (!p.active) continue;
+      if (p.emoteCooldown > 0) p.emoteCooldown = Math.max(0, p.emoteCooldown - dt);
+      if (p.emote) {
+        p.emote.remainingSec -= dt;
+        if (p.emote.remainingSec <= 0) {
+          p.emote = null;
+        }
+      }
+    }
+
+    // ---- Post-Shift "Makanai Time" Phase ----
+    if (this.phase === 'makanai') {
+      this.makanaiTimer -= dt;
+      this.chef.animTime += dt * 4.5;
+      for (const p of this.players) {
+        if (p.active) p.animTime += dt * 5.2;
+      }
+      // Let remaining departing customers walk swiftly out the door
+      this.updateCustomers(dt * 1.45);
+      this.updateEffects(dt);
+      if (this.makanaiTimer <= 0) {
+        this.finishMakanaiNow();
+      }
+      return;
+    }
+
     this.elapsedSec += dt;
 
     const remaining = SHIFT_DURATION_SECONDS - this.elapsedSec;
@@ -715,11 +966,13 @@ export class GameEngine {
 
     if (this.elapsedSec >= SHIFT_DURATION_SECONDS) {
       this.elapsedSec = SHIFT_DURATION_SECONDS;
-      this.finishShiftNow();
+      this.startMakanaiTime();
       return;
     }
 
     this.updateSpawner(dt);
+    this.updateNeighborEvents(dt);
+    this.updateIslandBroadcast(dt);
     for (const p of this.players) {
       if (p.active) {
         this.updateSinglePlayer(p, dt);
@@ -732,6 +985,125 @@ export class GameEngine {
     for (const p of this.players) {
       if (p.active) {
         p.activeHint = this.computeNearestInteractHint(p);
+      }
+    }
+  }
+
+  /** Local neighbor drops off an Osusowake gift (mikan box / fresh veggies) without blocking gameplay! */
+  private updateNeighborEvents(dt: number): void {
+    // Spawn next scheduled visit if none active and not in last order
+    const remaining = SHIFT_DURATION_SECONDS - this.elapsedSec;
+    if (
+      !this.neighborVisitor &&
+      remaining > LAST_ORDER_REMAINING_SECONDS + 10 &&
+      this.osusowakeIndex < this.osusowakeSchedule.length &&
+      this.elapsedSec >= this.osusowakeSchedule[this.osusowakeIndex] &&
+      this.placedGifts.length < OSUSOWAKE_SPOTS.length
+    ) {
+      const spotIdx = this.placedGifts.length;
+      const spot = OSUSOWAKE_SPOTS[spotIdx];
+      this.osusowakeIndex++;
+
+      const giftKind: OsusowakeGiftKind = spotIdx === 0 ? 'mikan_box' : 'veggie_basket';
+      const activeCats = new Set([
+        ...this.customers.map((c) => c.catId),
+        ...this.players.filter((p) => p.active).map((p) => p.catId),
+      ]);
+      const freshNeighbors = NEIGHBOR_CAT_CANDIDATES.filter((id) => !activeCats.has(id));
+      const pool = freshNeighbors.length > 0 ? freshNeighbors : NEIGHBOR_CAT_CANDIDATES;
+      const catId = pool[Math.floor(Math.random() * pool.length)];
+
+      const path = findPath(this.map.solid, ENTRANCE_SPAWN, spot.walkTarget);
+      this.neighborVisitor = {
+        uid: this.nextUid++,
+        catId,
+        giftKind,
+        spotId: spot.id,
+        x: ENTRANCE_SPAWN.x,
+        y: ENTRANCE_SPAWN.y,
+        facing: 1,
+        phase: 'entering',
+        timer: 0,
+        animTime: 0,
+        bubbleText: 'こんにちは〜おすそ分けよ♪',
+        path,
+      };
+      this.emitSound('doorbell');
+    }
+
+    const nv = this.neighborVisitor;
+    if (!nv) return;
+
+    nv.animTime += dt * (nv.phase === 'greeting' ? 9.0 : 7.2);
+
+    const stepNeighborPath = (): boolean => {
+      if (nv.path.length === 0) return true;
+      const next = nv.path[0];
+      const dx = next.x - nv.x;
+      const dy = next.y - nv.y;
+      const dist = Math.hypot(dx, dy);
+      const step = 3.0 * dt;
+      if (dist <= step) {
+        nv.x = next.x;
+        nv.y = next.y;
+        nv.path.shift();
+      } else {
+        nv.x += (dx / dist) * step;
+        nv.y += (dy / dist) * step;
+      }
+      if (Math.abs(dx) > 0.02) nv.facing = dx < 0 ? -1 : 1;
+      return nv.path.length === 0;
+    };
+
+    if (nv.phase === 'entering') {
+      if (stepNeighborPath()) {
+        const spot = OSUSOWAKE_SPOTS[nv.spotId] ?? OSUSOWAKE_SPOTS[0];
+        this.placedGifts.push({
+          id: this.nextGiftId++,
+          kind: nv.giftKind,
+          x: spot.giftPos.x,
+          y: spot.giftPos.y,
+        });
+        nv.phase = 'greeting';
+        nv.timer = 3.6;
+        nv.bubbleText = pickOsusowakeLine(nv.giftKind);
+        this.emitSound('osusowakeChime');
+        this.spawnEffect(spot.giftPos.x, spot.giftPos.y - 0.3, '💛 おすそ分けありがとう！', '#d97a2b');
+      }
+    } else if (nv.phase === 'greeting') {
+      nv.timer -= dt;
+      if (nv.timer <= 0) {
+        nv.phase = 'leaving';
+        nv.bubbleText = 'またね〜がんばってね♪';
+        nv.path = findPath(this.map.solid, { x: Math.round(nv.x), y: Math.round(nv.y) }, ENTRANCE_EXIT);
+      }
+    } else if (nv.phase === 'leaving') {
+      if (stepNeighborPath()) {
+        this.neighborVisitor = null;
+      }
+    }
+  }
+
+  /** Nostalgic Osakishimojima town PA broadcast once mid-shift */
+  private updateIslandBroadcast(dt: number): void {
+    if (
+      !this.broadcastTriggered &&
+      this.elapsedSec >= this.broadcastTriggerSec &&
+      SHIFT_DURATION_SECONDS - this.elapsedSec > 20
+    ) {
+      this.broadcastTriggered = true;
+      this.activeBroadcast = {
+        id: this.nextBroadcastId++,
+        text: pickIslandBroadcastLine(),
+        remainingSec: 8.0,
+      };
+      this.emitSound('islandChime');
+    }
+
+    if (this.activeBroadcast) {
+      this.activeBroadcast.remainingSec -= dt;
+      if (this.activeBroadcast.remainingSec <= 0) {
+        this.activeBroadcast = null;
       }
     }
   }

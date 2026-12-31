@@ -27,7 +27,12 @@ export type SoundEffectKey =
   | 'cupboardStore'
   | 'registerBell'
   | 'errorSoft'
-  | 'resultFanfare';
+  | 'resultFanfare'
+  | 'osusowakeChime'
+  | 'islandChime'
+  | 'emoteMeow'
+  | 'emotePurr'
+  | 'emoteBow';
 
 const BGM_VOLUME = 0.32;
 const GET_SE_VOLUME = 0.3;
@@ -51,6 +56,11 @@ export class SoundEngine {
   private bgmGain: GainNode | null = null;
   private bgmHtmlFallback: HTMLAudioElement | null = null;
   private bgmWanted = false;
+
+  // Soft Web Audio rain ambient noise loop (active only on rainy Osakishimojima days during play!)
+  private rainWanted = false;
+  private rainSource: AudioBufferSourceNode | null = null;
+  private rainGain: GainNode | null = null;
 
   private audioOverrides = new Map<SoundEffectKey, string>();
 
@@ -87,8 +97,14 @@ export class SoundEngine {
     this.enabled = flag;
     if (!flag) {
       this.stopBgmNodes();
-    } else if (this.bgmWanted) {
-      this.startBgm();
+      this.stopRainNodes();
+    } else {
+      if (this.bgmWanted) {
+        this.startBgm();
+      }
+      if (this.rainWanted) {
+        this.startRainNodes();
+      }
     }
   }
 
@@ -221,6 +237,83 @@ export class SoundEngine {
   public stopBgm(): void {
     this.bgmWanted = false;
     this.stopBgmNodes();
+    this.setRainAmbient(false);
+  }
+
+  /** 雨の日限定の控えめで心地よい雨の環境音（BGMを邪魔しない極小音量） */
+  public setRainAmbient(active: boolean): void {
+    this.rainWanted = active;
+    if (!active || !this.enabled) {
+      this.stopRainNodes();
+      return;
+    }
+    this.startRainNodes();
+  }
+
+  private startRainNodes(): void {
+    if (!this.enabled || !this.rainWanted || this.rainSource) return;
+    this.unlock();
+    if (!this.ctx) return;
+
+    try {
+      const sr = this.ctx.sampleRate;
+      const len = sr * 3;
+      const buf = this.ctx.createBuffer(1, len, sr);
+      const ch = buf.getChannelData(0);
+      // Soft pink-ish rain patter noise
+      let b0 = 0;
+      let b1 = 0;
+      let b2 = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.997 * b0 + w * 0.029;
+        b1 = 0.985 * b1 + w * 0.032;
+        b2 = 0.95 * b2 + w * 0.048;
+        ch[i] = (b0 + b1 + b2 + w * 0.04) * 0.65;
+      }
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 1150;
+      filter.Q.value = 0.65;
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.035, this.ctx.currentTime);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      src.start(0);
+
+      this.rainSource = src;
+      this.rainGain = gain;
+    } catch {
+      // Ignore if AudioContext not yet started
+    }
+  }
+
+  private stopRainNodes(): void {
+    if (this.rainSource) {
+      try {
+        this.rainSource.stop();
+        this.rainSource.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.rainSource = null;
+    }
+    if (this.rainGain) {
+      try {
+        this.rainGain.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.rainGain = null;
+    }
   }
 
   public pauseBgm(): void {
@@ -391,6 +484,41 @@ export class SoundEngine {
             this.playTone(freq * 0.5, 0.34, 'sine', 0.04, 0.015);
           }, i * 110);
         });
+        break;
+      case 'osusowakeChime':
+        // Warm cozy two-note island gift bell + gentle shimmer
+        this.playTone(659.25, 0.24, 'sine', 0.085, 0.01);
+        window.setTimeout(() => this.playTone(880, 0.34, 'triangle', 0.085, 0.01), 130);
+        window.setTimeout(() => this.playTone(1318.5, 0.28, 'sine', 0.055, 0.01), 250);
+        break;
+      case 'islandChime':
+        // Nostalgic Japanese town PA chime ("ピン・ポン・パン・ポーン") — gentle & unobtrusive
+        [659.25, 523.25, 587.33, 392.0].forEach((freq, i) => {
+          window.setTimeout(() => {
+            const dur = i === 3 ? 0.68 : 0.36;
+            this.playTone(freq, dur, 'sine', 0.075, 0.015);
+            this.playTone(freq * 2, dur * 0.55, 'sine', 0.022, 0.015);
+          }, i * 330);
+        });
+        break;
+      case 'emoteMeow':
+        // Cute friendly "にゃ〜♪" synth
+        this.playTone(580, 0.16, 'sine', 0.095, 0.018, 860);
+        window.setTimeout(() => this.playTone(840, 0.22, 'sine', 0.085, 0.012, 620), 115);
+        break;
+      case 'emotePurr':
+        // Warm cozy "ごろごろ💛" gentle harmonic trill
+        [0, 1, 2, 3].forEach((i) => {
+          window.setTimeout(() => {
+            this.playTone(310 + (i % 2) * 35, 0.09, 'triangle', 0.065, 0.01, 340);
+          }, i * 75);
+        });
+        window.setTimeout(() => this.playTone(783.99, 0.22, 'sine', 0.065, 0.015, 987.77), 160);
+        break;
+      case 'emoteBow':
+        // Polite cheerful "ぺこり♪" two-step note
+        this.playTone(523.25, 0.12, 'triangle', 0.085, 0.01, 466.16);
+        window.setTimeout(() => this.playTone(659.25, 0.18, 'sine', 0.08, 0.01, 783.99), 110);
         break;
     }
   }

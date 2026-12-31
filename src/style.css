@@ -3485,3 +3485,367 @@ body.virtual-landscape-body {
 #app.virtual-landscape .ranking-row {
   padding: 4px 8px;
 }
+
+/* ===== 1. Osakishimojima Weather & Season Badges ===== */
+.title-badge-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.title-badge-row .title-badge {
+  margin-bottom: 0;
+}
+
+.weather-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 250, 236, 0.94);
+  border: 1.5px solid #d4b07d;
+  color: #5e3d1e;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 3px 11px;
+  border-radius: 999px;
+  box-shadow: 0 2px 6px rgba(67, 43, 28, 0.08);
+}
+
+.hud-top-right {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.hud-top-right-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hud-weather-badge {
+  background: rgba(58, 37, 21, 0.68);
+  backdrop-filter: blur(4px);
+  color: #fff6e3;
+  border: 1px solid rgba(255, 232, 188, 0.42);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ===== 2. Island PA Broadcast Ticker (Non-blocking Top-Center Translucent Ribbon) ===== */
+.island-broadcast-bar {
+  position: absolute;
+  top: calc(10px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 13;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(470px, 44vw);
+  background: rgba(48, 35, 24, 0.8);
+  backdrop-filter: blur(5px);
+  border: 1.5px solid rgba(255, 226, 166, 0.58);
+  border-radius: 999px;
+  padding: 6px 14px;
+  color: #fff7e2;
+  font-size: 12.5px;
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(24, 14, 7, 0.25);
+  pointer-events: none;
+  user-select: none;
+  animation: broadcastSlideIn 0.35s ease;
+}
+
+.island-broadcast-bar.hidden {
+  display: none;
+}
+
+.ib-icon {
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.ib-text {
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes broadcastSlideIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* ===== 3. Chat-Free Cat Meow Emote Buttons ===== */
+.emote-bar {
+  position: absolute;
+  right: calc(16px + var(--safe-right));
+  bottom: calc(16px + var(--safe-bottom));
+  z-index: 15;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.emote-bar.is-cooldown .emote-btn {
+  opacity: 0.58;
+  transform: scale(0.95);
+}
+
+.emote-btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(168, 118, 62, 0.85);
+  background: rgba(255, 250, 238, 0.92);
+  box-shadow: 0 5px 14px rgba(42, 24, 12, 0.25);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  cursor: pointer;
+  padding: 0;
+  color: var(--wood-dark);
+  transition: transform 0.1s ease, opacity 0.15s ease, background-color 0.12s ease;
+}
+
+.emote-btn:hover {
+  transform: translateY(-2px);
+  background: #fff9e6;
+}
+
+.emote-btn:active {
+  transform: scale(0.91);
+}
+
+.em-ic {
+  font-size: 18px;
+  line-height: 1.05;
+}
+
+.em-lb {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 8.5px;
+  font-weight: 900;
+  line-height: 1;
+  color: #6b4322;
+}
+
+/* When touch controls are active, stack emote buttons vertically neatly ABOVE the bottom-right action button! */
+#canvas-stage.has-touch-ui .emote-bar {
+  flex-direction: column;
+  right: calc(16px + var(--safe-right));
+  bottom: calc(114px + var(--safe-bottom));
+  gap: 6px;
+}
+
+#canvas-stage.has-touch-ui .emote-btn {
+  width: 40px;
+  height: 40px;
+  border-width: 2px;
+}
+
+#canvas-stage.has-touch-ui .em-ic {
+  font-size: 16px;
+}
+
+#canvas-stage.has-touch-ui .em-lb {
+  font-size: 7.5px;
+}
+
+/* ===== 4. Post-Shift "Makanai Time" Overlay & Clean Postcard Mode ===== */
+#canvas-stage.in-makanai #hud-tickets,
+#canvas-stage.in-makanai #hud-bottom-center,
+#canvas-stage.in-makanai #register-panel,
+#canvas-stage.in-makanai #touch-controls,
+#canvas-stage.in-makanai #hud-top-right,
+#canvas-stage.in-makanai #menu-popover {
+  display: none !important;
+}
+
+/* During Makanai Time, keep the 3 cat emote buttons comfortably on the bottom-left so players can chat in meows! */
+#canvas-stage.in-makanai .emote-bar {
+  left: calc(18px + var(--safe-left));
+  right: auto;
+  bottom: calc(16px + var(--safe-bottom));
+  flex-direction: row;
+  gap: 8px;
+}
+
+#canvas-stage.in-makanai .emote-btn {
+  width: 48px;
+  height: 48px;
+}
+
+.makanai-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: calc(14px + var(--safe-top)) calc(18px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(18px + var(--safe-left));
+}
+
+.makanai-overlay.hidden {
+  display: none;
+}
+
+.makanai-top-banner {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 248, 232, 0.94);
+  border: 2.5px solid var(--wood-mid);
+  border-radius: 999px;
+  padding: 7px 20px;
+  box-shadow: 0 8px 24px rgba(42, 24, 12, 0.28);
+  color: var(--wood-dark);
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+.makanai-sub {
+  font-family: 'M PLUS Rounded 1c', sans-serif;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-sub);
+}
+
+.makanai-bottom-right {
+  align-self: flex-end;
+  pointer-events: auto;
+}
+
+.btn-skip-makanai {
+  font-family: 'Zen Maru Gothic', sans-serif;
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #fffdf7;
+  background: linear-gradient(180deg, #df8938 0%, #bd641d 100%);
+  border: 2.5px solid #fff3d6;
+  border-radius: 999px;
+  padding: 9px 18px;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(42, 24, 12, 0.32);
+  transition: transform 0.1s ease;
+}
+
+.btn-skip-makanai:hover {
+  transform: translateY(-1px);
+}
+
+.btn-skip-makanai:active {
+  transform: scale(0.95);
+}
+
+.btn-skip-makanai.hidden,
+.makanai-guest-pill.hidden {
+  display: none;
+}
+
+.makanai-guest-pill {
+  background: rgba(58, 37, 21, 0.78);
+  color: #fff6e3;
+  border: 1.5px solid rgba(255, 229, 173, 0.55);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+/* Smartphone Landscape (844×390, 667×375) & Virtual Landscape: zero overlap for broadcast, weather, emotes & makanai! */
+@media (max-height: 500px) {
+  .weather-badge {
+    font-size: 10px;
+    padding: 2px 8px;
+  }
+  .hud-weather-badge {
+    font-size: 9.5px;
+    padding: 1px 7px;
+  }
+  .island-broadcast-bar {
+    top: calc(74px + var(--safe-top));
+    max-width: min(390px, 56vw);
+    padding: 4px 11px;
+    font-size: 11px;
+  }
+  #canvas-stage.has-touch-ui .emote-bar {
+    bottom: calc(106px + var(--safe-bottom));
+    right: calc(14px + var(--safe-right));
+    gap: 5px;
+  }
+  #canvas-stage.has-touch-ui .emote-btn {
+    width: 36px;
+    height: 36px;
+  }
+  #canvas-stage.has-touch-ui .em-ic {
+    font-size: 15px;
+  }
+  #canvas-stage.has-touch-ui .em-lb {
+    font-size: 7px;
+  }
+  .makanai-top-banner {
+    padding: 5px 14px;
+    font-size: 13px;
+  }
+  .makanai-sub {
+    font-size: 11px;
+  }
+  .btn-skip-makanai {
+    font-size: 12px;
+    padding: 7px 14px;
+  }
+  #canvas-stage.in-makanai .emote-btn {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+#app.virtual-landscape .island-broadcast-bar {
+  top: 74px;
+  max-width: min(390px, 56vw);
+  padding: 4px 11px;
+  font-size: 11px;
+}
+#app.virtual-landscape #canvas-stage.has-touch-ui .emote-bar {
+  bottom: 106px;
+  right: 14px;
+  gap: 5px;
+}
+#app.virtual-landscape #canvas-stage.has-touch-ui .emote-btn {
+  width: 36px;
+  height: 36px;
+}
+#app.virtual-landscape .makanai-top-banner {
+  padding: 5px 14px;
+  font-size: 13px;
+}
+#app.virtual-landscape .btn-skip-makanai {
+  font-size: 12px;
+  padding: 7px 14px;
+}

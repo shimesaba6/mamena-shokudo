@@ -1,7 +1,10 @@
 import type { SoundEffectKey } from '../audio/soundEngine';
+import type { IslandEnvironment } from '../data/islandWeather';
 import type {
+  ActiveBroadcastState,
   ActiveRegisterSession,
   BusyAction,
+  CatEmoteKind,
   ChefOrder,
   ChefState,
   CustomerState,
@@ -9,11 +12,14 @@ import type {
   DifficultyKey,
   EvaluationResult,
   FloatingEffect,
+  GamePhase,
   InteractHint,
   KitchenTray,
   MenuChoice,
   OrderMemo,
+  PlacedGift,
   PlayerCarryItem,
+  PlayerEmoteState,
   PlayerSlot,
   TableRuntime,
 } from '../types/game';
@@ -39,6 +45,19 @@ export interface NetPlayerState {
   memos: OrderMemo[];
   busyAction: BusyAction | null;
   activeHint: InteractHint | null;
+  emote: PlayerEmoteState | null;
+}
+
+export interface NetNeighborState {
+  uid: number;
+  catId: string;
+  giftKind: 'mikan_box' | 'veggie_basket';
+  x: number;
+  y: number;
+  facing: number;
+  phase: 'entering' | 'greeting' | 'leaving';
+  animTime: number;
+  bubbleText: string | null;
 }
 
 export interface NetCustomerState {
@@ -70,9 +89,10 @@ export interface NetChefState {
 
 export interface NetWorldSnapshot {
   seq: number;
-  phase: 'play' | 'result';
+  phase: GamePhase;
   elapsedSec: number;
   remainingSec: number;
+  makanaiRemainingSec: number;
   clockText: string;
   isLastOrder: boolean;
   paused: boolean;
@@ -82,6 +102,10 @@ export interface NetWorldSnapshot {
   totalSalesYen: number;
   playerRegisterMode: boolean;
   registerSession: ActiveRegisterSession | null;
+  environment: IslandEnvironment;
+  neighborVisitor: NetNeighborState | null;
+  placedGifts: PlacedGift[];
+  activeBroadcast: ActiveBroadcastState | null;
   resultData?: EvaluationResult | null;
   players: NetPlayerState[];
   chef: NetChefState;
@@ -112,6 +136,7 @@ export type GuestToHostMsg =
   | { type: 'guest_click'; wx: number; wz: number }
   | { type: 'guest_register_pay'; amount: 500 | 800 }
   | { type: 'guest_register_close' }
+  | { type: 'guest_emote'; kind: CatEmoteKind }
   | { type: 'guest_set_cat'; catId: string }
   | { type: 'guest_ping' }
   | { type: 'guest_bye' };

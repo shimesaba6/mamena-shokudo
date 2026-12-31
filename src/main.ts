@@ -7,6 +7,11 @@ import {
   savePlayerCatId,
 } from './data/cats';
 import { DIFFICULTIES } from './data/difficulty';
+import {
+  createDefaultEnvironment,
+  fetchOsakishimojimaWeather,
+  type IslandEnvironment,
+} from './data/islandWeather';
 import { generateDailyMenu } from './data/menus';
 import { recordShiftSales } from './data/ranking';
 import { createEmptyMetrics } from './engine/evaluator';
@@ -17,6 +22,7 @@ import type { NetWorldSnapshot } from './net/protocol';
 import { OverlayRenderer } from './render/overlayRenderer';
 import { ThreeGameRenderer } from './render/three/threeGameRenderer';
 import type {
+  CatEmoteKind,
   ChefEntity,
   CustomerEntity,
   DailyMenu,
@@ -45,7 +51,26 @@ async function bootstrap(): Promise<void> {
   let selectedDifficulty: DifficultyKey = 'normal';
   let selectedCatId: string = loadSavedPlayerCatId();
   let currentMenu: DailyMenu = generateDailyMenu();
+  let localEnvironment: IslandEnvironment = createDefaultEnvironment();
   let userPaused = false;
+  let localEmoteCooldownUntil = 0;
+
+  // Apply default sunny/current-season environment immediately & fetch live Osakishimojima weather once!
+  engine.setEnvironment(localEnvironment);
+  renderer3D.setEnvironment(localEnvironment);
+  ui.updateWeatherBadges(localEnvironment);
+  void fetchOsakishimojimaWeather().then((fetched) => {
+    localEnvironment = fetched;
+    // Update local/host environment (Guests sync Host's environment during multiplayer!)
+    if (net.role !== 'guest') {
+      engine.setEnvironment(localEnvironment);
+      renderer3D.setEnvironment(localEnvironment);
+      ui.updateWeatherBadges(localEnvironment);
+      if (currentScreen === 'play' && !engine.paused && !engine.finished) {
+        sound.setRainAmbient(localEnvironment.weather === 'rainy');
+      }
+    }
+  });
 
   // Co-op lobby & guest sync state
   let lobbyFlowMode: 'host' | 'guest' = 'host';
@@ -67,6 +92,7 @@ async function bootstrap(): Promise<void> {
     overlay.resize(w, h);
     renderer3D.setTouchControlsActive(touchControls.isTouchActive());
     renderer3D.setVirtualLandscape(touchControls.isVirtualLandscape());
+    stage.classList.toggle('has-touch-ui', touchControls.isTouchActive());
   };
 
   // ---- Cross-browser Fullscreen API + Landscape Orientation Lock + iOS PWA Hint ----
@@ -211,6 +237,8 @@ async function bootstrap(): Promise<void> {
     ui.setPauseVisible(false);
     ui.closeCatPicker();
     ui.updateRegisterPanel(null, net.mySlot);
+    ui.updateBroadcastBar(null);
+    ui.updateMakanaiUi(false, role, 0);
 
     const diffKey: DifficultyKey = result.difficultyKey || selectedDifficulty;
     const rankOutcome = recordShiftSales(diffKey, result);
@@ -257,6 +285,8 @@ async function bootstrap(): Promise<void> {
       guestAnalogY = 0;
       ui.clearOrderTickets();
       ui.updateRegisterPanel(null, net.mySlot);
+      ui.updateBroadcastBar(null);
+      ui.updateMakanaiUi(false, 'guest', 0);
       ui.updateMenuBoard(menu, difficulty);
       renderer3D.resetForNewShift();
       currentScreen = 'play';
@@ -274,6 +304,10 @@ async function bootstrap(): Promise<void> {
       if (state.seq <= lastGuestSeq) return;
       lastGuestSeq = state.seq;
       latestGuestNetState = state;
+      if (state.environment) {
+        ui.updateWeatherBadges(state.environment);
+        sound.setRainAmbient(state.environment.weather === 'rainy' && currentScreen === 'play');
+      }
       for (const sfx of state.sounds) {
         sound.play(sfx);
       }
@@ -308,6 +342,9 @@ async function bootstrap(): Promise<void> {
     },
     onGuestRegisterClose: (slot) => {
       engine.closeRegisterSession(slot);
+    },
+    onGuestEmote: (slot, kind) => {
+      engine.triggerPlayerEmote(slot, kind);
     },
     onGuestDisconnected: (slot) => {
       if (currentScreen === 'play' && !engine.finished) {
@@ -600,7 +637,13 @@ async function bootstrap(): Promise<void> {
     ui.closeRankingModal();
     ui.clearOrderTickets();
     ui.updateRegisterPanel(null, 1);
+    ui.updateBroadcastBar(null);
+    ui.updateMakanaiUi(false, net.role, 0);
     ui.updateMenuBoard(currentMenu, selectedDifficulty);
+    engine.setEnvironment(localEnvironment);
+    renderer3D.setEnvironment(localEnvironment);
+    ui.updateWeatherBadges(localEnvironment);
+    sound.setRainAmbient(localEnvironment.weather === 'rainy');
     const activeSlots = net.getActiveSlots();
     const slotCatIds = net.role === 'host' ? net.getSlotCatIds() : { 1: selectedCatId };
     engine.startNewShift(selectedDifficulty, currentMenu, activeSlots, slotCatIds);
@@ -659,6 +702,9 @@ async function bootstrap(): Promise<void> {
     resultShownForShift = false;
     touchControls.resetJoystick();
     ui.updateRegisterPanel(null, net.mySlot);
+    ui.updateBroadcastBar(null);
+    ui.updateMakanaiUi(false, 'solo', 0);
+    ui.updateWeatherBadges(localEnvironment);
     net.leaveRoom();
     engine.setPaused(true);
     currentScreen = 'title';
@@ -704,8 +750,10 @@ async function bootstrap(): Promise<void> {
     if (userPaused) {
       touchControls.resetJoystick();
       sound.pauseBgm();
+      sound.setRainAmbient(false);
     } else {
       sound.resumeBgm();
+      sound.setRainAmbient(engine.environment.weather === 'rainy');
     }
   };
 
@@ -715,7 +763,50 @@ async function bootstrap(): Promise<void> {
     if (net.role === 'guest') return;
     userPaused = false;
     ui.setPauseVisible(false);
+    sound.resumeBgm();
     engine.finishShiftNow();
+  });
+
+  // Makanai Time "リザルトへ進む ▶" button (Solo & Host)
+  const skipMakanaiBtn = document.getElementById('btn-skip-makanai');
+  skipMakanaiBtn?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  skipMakanaiBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (net.role === 'guest') return;
+    sound.unlock();
+    engine.finishMakanaiNow();
+  });
+
+  // ---- Cat Meow Emote Actions (1: にゃー / 2: ごろごろ / 3: ぺこり) ----
+  const triggerLocalEmote = (kind: CatEmoteKind) => {
+    if (currentScreen !== 'play') return;
+    const now = performance.now();
+    if (now < localEmoteCooldownUntil) return;
+    sound.unlock();
+    if (net.role === 'guest') {
+      localEmoteCooldownUntil = now + 1500;
+      ui.setEmoteCooldownVisual(true);
+      window.setTimeout(() => ui.setEmoteCooldownVisual(false), 1500);
+      net.sendGuestEmote(kind);
+    } else {
+      if (engine.triggerPlayerEmote(1, kind)) {
+        localEmoteCooldownUntil = now + 1500;
+        ui.setEmoteCooldownVisual(true);
+        window.setTimeout(() => ui.setEmoteCooldownVisual(false), 1500);
+      }
+    }
+  };
+
+  const emoteBarEl = document.getElementById('emote-bar');
+  emoteBarEl?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  Array.from(document.querySelectorAll<HTMLButtonElement>('.emote-btn')).forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const kind = btn.dataset.emote as CatEmoteKind | undefined;
+      if (kind === 'meow' || kind === 'purr' || kind === 'bow') {
+        triggerLocalEmote(kind);
+      }
+    });
   });
 
   // ---- 3-Player Register Checkout Panel Controls (Host & Guest synced!) ----
@@ -795,6 +886,25 @@ async function bootstrap(): Promise<void> {
       if ((e.code === 'Digit2' || e.code === 'Numpad2') && !e.repeat) {
         e.preventDefault();
         submitLocalRegisterPay(500);
+        return;
+      }
+    }
+
+    // Cat Emote keyboard shortcuts (1 / 2 / 3) when register panel is NOT open (works in Play & Makanai!)
+    if (!isLocalRegisterOpen() && !e.repeat) {
+      if (e.code === 'Digit1' || e.code === 'Numpad1') {
+        e.preventDefault();
+        triggerLocalEmote('meow');
+        return;
+      }
+      if (e.code === 'Digit2' || e.code === 'Numpad2') {
+        e.preventDefault();
+        triggerLocalEmote('purr');
+        return;
+      }
+      if (e.code === 'Digit3' || e.code === 'Numpad3') {
+        e.preventDefault();
+        triggerLocalEmote('bow');
         return;
       }
     }
@@ -907,6 +1017,8 @@ async function bootstrap(): Promise<void> {
       pendingInteractTarget: null,
       busyAction: np.busyAction,
       activeHint: np.activeHint,
+      emote: np.emote ?? null,
+      emoteCooldown: 0,
       footstepAccum: 0,
     }));
     const localPlayer =
@@ -930,6 +1042,8 @@ async function bootstrap(): Promise<void> {
         pendingInteractTarget: null,
         busyAction: null,
         activeHint: null,
+        emote: null,
+        emoteCooldown: 0,
         footstepAccum: 0,
       };
 
@@ -982,14 +1096,20 @@ async function bootstrap(): Promise<void> {
     metrics.totalSalesYen = st.totalSalesYen;
 
     return {
+      phase: st.phase,
       elapsedSec: st.elapsedSec,
       remainingSec: st.remainingSec,
+      makanaiRemainingSec: st.makanaiRemainingSec ?? 0,
       clockText: st.clockText,
       isLastOrder: st.isLastOrder,
       paused: st.paused,
       finished: st.finished,
       difficulty: DIFFICULTIES[selectedDifficulty],
       menu: currentMenu,
+      environment: st.environment ?? localEnvironment,
+      neighborVisitor: st.neighborVisitor ?? null,
+      placedGifts: st.placedGifts ?? [],
+      activeBroadcast: st.activeBroadcast ?? null,
       player: localPlayer,
       players,
       chef,
@@ -1053,6 +1173,12 @@ async function bootstrap(): Promise<void> {
             hudAccum = 0;
             ui.updateHud(guestSnap);
             ui.updateRegisterPanel(guestSnap.registerSession, net.mySlot);
+            ui.updateBroadcastBar(guestSnap.activeBroadcast);
+            ui.updateMakanaiUi(
+              guestSnap.phase === 'makanai',
+              'guest',
+              guestSnap.makanaiRemainingSec
+            );
             touchControls.updateActionHint(guestSnap.activeHint, Boolean(guestSnap.player.busyAction));
           }
         }
@@ -1077,6 +1203,8 @@ async function bootstrap(): Promise<void> {
           hudAccum = 0;
           ui.updateHud(snap);
           ui.updateRegisterPanel(snap.registerSession, 1);
+          ui.updateBroadcastBar(snap.activeBroadcast);
+          ui.updateMakanaiUi(snap.phase === 'makanai', net.role, snap.makanaiRemainingSec);
           touchControls.updateActionHint(snap.activeHint, Boolean(snap.player.busyAction));
         }
       }

@@ -27,9 +27,12 @@ export class ParticleSystem3D {
 
   private sphereGeo = new THREE.SphereGeometry(0.12, 8, 8);
   private sparkleGeo = new THREE.OctahedronGeometry(0.08, 0);
+  private rainGeo = new THREE.BoxGeometry(0.025, 0.36, 0.025);
   private zzzTex = createGlyphTexture('Zzz', '#5b78b8');
   private noteTex = createGlyphTexture('♪', '#e3872b');
   private starTex = createGlyphTexture('✨', '#f2b824');
+  private heartTex = createGlyphTexture('♥', '#eb6b93');
+  private goldHeartTex = createGlyphTexture('💛', '#f29e2e');
 
   private spawnSphere(
     x: number,
@@ -207,6 +210,59 @@ export class ParticleSystem3D {
       1.1,
       0.46
     );
+  }
+
+  /** おすそ分け・ごろごろ・まかないタイムのほっこりハート */
+  public emitHeart(x: number, y: number, z: number, golden = false): void {
+    this.spawnGlyph(
+      x + (Math.random() - 0.5) * 0.45,
+      y,
+      z + (Math.random() - 0.5) * 0.2,
+      golden ? this.goldHeartTex : this.heartTex,
+      1.25,
+      0.48
+    );
+  }
+
+  /** 窓の外に降る控えめな雨粒パーティクル */
+  public emitRaindrop(x: number, y: number, z: number): void {
+    if (this.particles.length > 155) return;
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#b8dcfa',
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.rainGeo, mat);
+    mesh.position.set(x, y, z);
+    mesh.rotation.z = 0.14;
+    this.root.add(mesh);
+
+    this.particles.push({
+      mesh,
+      vx: -0.65,
+      vy: -7.2,
+      vz: 0.15,
+      life: 0.55,
+      maxLife: 0.55,
+      startScale: 1,
+      endScale: 0.9,
+      gravity: 0,
+      fadeMat: mat,
+    });
+  }
+
+  /** 窓の外に舞うやわらかな雪パーティクル */
+  public emitSnowflake(x: number, y: number, z: number): void {
+    this.spawnSphere(x, y, z, '#ffffff', {
+      vx: -0.35 + (Math.random() - 0.5) * 0.45,
+      vy: -1.15 - Math.random() * 0.45,
+      vz: (Math.random() - 0.5) * 0.35,
+      life: 2.1,
+      startScale: 0.55,
+      endScale: 0.35,
+      opacity: 0.85,
+    });
   }
 
   public update(dt: number): void {

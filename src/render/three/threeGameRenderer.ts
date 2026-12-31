@@ -1,9 +1,14 @@
 import * as THREE from 'three';
+import { createDefaultEnvironment, type IslandEnvironment } from '../../data/islandWeather';
 import { MAP_COLS, MAP_ROWS, STATIONS, TABLES, TRAY_SLOTS } from '../../data/mapLayout';
 import type { GameEngine, GameSnapshot } from '../../engine/gameEngine';
 import { PLAYER_SLOT_COLORS, type PlayerSlot } from '../../types/game';
 import { createCatStand, disposeCatStand, type CatStandHandle } from './catBillboard';
-import { buildKominkaDiorama, type DioramaHandles } from './dioramaBuilder';
+import {
+  buildKominkaDiorama,
+  createOsusowakeGiftMesh,
+  type DioramaHandles,
+} from './dioramaBuilder';
 import {
   buildCarryPropGroup,
   createDirtyDishesMesh,
@@ -55,6 +60,10 @@ export interface InWorldBubble {
     | 'chef'
     | 'dressing'
     | 'register'
+    | 'neighbor'
+    | 'emote_meow'
+    | 'emote_purr'
+    | 'emote_bow'
     | 'p1'
     | 'p2'
     | 'p3'
@@ -127,9 +136,21 @@ export class ThreeGameRenderer {
   private chefSmoothInit = false;
   private customerStands = new Map<number, SmoothCustEntry>();
 
-  // Dynamic 3D miniature dishes
+  // Dynamic 3D miniature dishes, Osusowake gifts & neighbor visitor
   private trayVisuals = new Map<number, TrayVisualGroup>();
   private tableMiniatures = new Map<number, TableMiniatures>();
+  private giftMeshes = new Map<number, THREE.Group>();
+  private neighborVisual: {
+    uid: number;
+    stand: CatStandHandle;
+    smoothX: number;
+    smoothZ: number;
+  } | null = null;
+  private seenEmoteSeq = new Map<PlayerSlot, number>();
+  private activeEnv: IslandEnvironment = createDefaultEnvironment();
+  private weatherParticleAccum = 0;
+  private makanaiFxAccum = 0;
+  private neighborHeartAccum = 0;
 
   // Target floor highlight ring & click-path dots
   private highlightRing: THREE.Mesh;
@@ -276,11 +297,31 @@ export class ThreeGameRenderer {
     }
     this.trayVisuals.clear();
 
+    for (const gm of this.giftMeshes.values()) {
+      this.scene.remove(gm);
+    }
+    this.giftMeshes.clear();
+
+    if (this.neighborVisual) {
+      this.scene.remove(this.neighborVisual.stand.root);
+      disposeCatStand(this.neighborVisual.stand);
+      this.neighborVisual = null;
+    }
+    this.seenEmoteSeq.clear();
+    this.diorama.makanaiFeastGroup.visible = false;
+
     this.particles.clear();
     this.camInitialized = false;
     this.chefSmoothInit = false;
     if (!this.chefStand) {
       this.initCharacterStands();
+    }
+  }
+
+  public setEnvironment(env: IslandEnvironment): void {
+    this.activeEnv = { ...env };
+    for (const [s, grp] of Object.entries(this.diorama.seasonalGroups)) {
+      grp.visible = s === env.season;
     }
   }
 
@@ -332,25 +373,33 @@ export class ThreeGameRenderer {
   ): ProjectedOverlayData {
     const snap = snapshotOverride ?? this.engine.getSnapshot(localSlot);
 
-    // 1. Sync all active players (1P / 2P / 3P) with smooth Lerp interpolation
-    this.syncPlayers(snap, dt, timeNow, localSlot, isGuestInterpolated);
-
-    // 2. Camera follows LOCAL player's smoothed 3D position!
-    this.updateCamera(snap, dt, localSlot);
-
-    // 3. Warm afternoon lighting progression
-    const afternoon = Math.min(1, snap.elapsedSec / 300);
-    this.sunLight.color.setRGB(1.0, 0.94 - afternoon * 0.08, 0.82 - afternoon * 0.16);
-    for (const pt of this.diorama.pendantLights) {
-      pt.intensity = 1.55 + afternoon * 0.65;
+    // Sync weather & season from snapshot (Host-authoritative for multiplayer!)
+    if (
+      snap.environment.weather !== this.activeEnv.weather ||
+      snap.environment.season !== this.activeEnv.season
+    ) {
+      this.setEnvironment(snap.environment);
+    } else if (!this.diorama.seasonalGroups[this.activeEnv.season].visible) {
+      this.setEnvironment(snap.environment);
     }
 
-    // 4. Sync Chef & Customers with Lerp interpolation
+    // 1. Sync all active players (1P..4P) with smooth Lerp + Emote & Makanai animations
+    this.syncPlayers(snap, dt, timeNow, localSlot, isGuestInterpolated);
+
+    // 2. Camera follows LOCAL player in 'play', or glides warmly onto Table ③ in 'makanai'!
+    this.updateCamera(snap, dt, localSlot);
+
+    // 3. Daytime-fixed Osakishimojima Weather & Seasonal Lighting (NEVER dark sunset/night!)
+    this.updateDaytimeWeatherLighting(dt, timeNow);
+
+    // 4. Sync Chef, Customers, Neighbor Visitor & Placed Osusowake Gifts
     this.syncChef(snap, dt, timeNow, isGuestInterpolated);
     this.syncCustomers(snap, dt, timeNow, isGuestInterpolated);
+    this.syncNeighborAndGifts(snap, dt, timeNow, isGuestInterpolated);
 
-    // 5. Sync 3D miniature dishes on Tables & Kitchen Prep Counters + Soup Pot + Stove flame
+    // 5. Sync 3D miniature dishes on Tables & Kitchen Prep Counters + Makanai Feast on Table ③
     this.syncTablesAndTrays(snap, dt, timeNow);
+    this.syncMakanaiFeast(snap, dt);
 
     // 6. Sync local player's interaction highlight & click path
     this.syncHighlightsAndPath(snap, timeNow);
@@ -361,30 +410,217 @@ export class ThreeGameRenderer {
     // 8. Render Three.js WebGL frame!
     this.renderer.render(this.scene, this.camera);
 
-    // 9. Compute projected 2D overlay positions (including 1P/2P/3P tags & edge markers!)
+    // 9. Compute projected 2D overlay positions (tags, emotes, neighbor bubbles & edge markers!)
     return this.computeProjectedOverlay(snap, localSlot);
   }
 
-  private updateCamera(snap: GameSnapshot, dt: number, localSlot: PlayerSlot): void {
-    const localPv = this.playerVisuals.get(localSlot);
-    const px = localPv ? localPv.smoothX : snap.player.x + 0.5;
-    const pz = localPv ? localPv.smoothZ : snap.player.y + 0.5;
+  private updateDaytimeWeatherLighting(dt: number, timeNow: number): void {
+    const w = this.activeEnv.weather;
+    const s = this.activeEnv.season;
 
-    const clampedX = Math.max(5.8, Math.min(MAP_COLS - 5.8, px));
-    const clampedZ = Math.max(5.0, Math.min(MAP_ROWS - 4.4, pz));
+    if (w === 'sunny') {
+      const summerBoost = s === 'summer' ? 0.1 : 0;
+      this.sunLight.color.set(s === 'autumn' ? '#ffe8bd' : '#fff3d6');
+      this.sunLight.intensity = 1.48 + summerBoost;
+      this.hemiLight.color.set('#fff8e8');
+      this.hemiLight.groundColor.set('#8f623e');
+      this.hemiLight.intensity = 1.0 + summerBoost * 0.5;
+      for (const pt of this.diorama.pendantLights) pt.intensity = 1.5;
+    } else if (w === 'cloudy') {
+      this.sunLight.color.set('#ebf1f7');
+      this.sunLight.intensity = 1.05;
+      this.hemiLight.color.set('#e8eef5');
+      this.hemiLight.groundColor.set('#7d6752');
+      this.hemiLight.intensity = 1.08;
+      for (const pt of this.diorama.pendantLights) pt.intensity = 1.72;
+    } else if (w === 'rainy') {
+      this.sunLight.color.set('#cde0f2');
+      this.sunLight.intensity = 0.9;
+      this.hemiLight.color.set('#d8e8f7');
+      this.hemiLight.groundColor.set('#6e5c4c');
+      this.hemiLight.intensity = 1.0;
+      for (const pt of this.diorama.pendantLights) pt.intensity = 1.98;
+    } else {
+      // snowy crisp daytime
+      this.sunLight.color.set('#f2f7ff');
+      this.sunLight.intensity = 1.16;
+      this.hemiLight.color.set('#eef6ff');
+      this.hemiLight.groundColor.set('#7d6c5d');
+      this.hemiLight.intensity = 1.1;
+      for (const pt of this.diorama.pendantLights) pt.intensity = 1.85;
+    }
+
+    // Winter kerosene stove gentle cozy fire flicker
+    if (s === 'winter') {
+      const flicker = 0.9 + Math.sin(timeNow * 13) * 0.1 + Math.sin(timeNow * 21.7) * 0.06;
+      this.diorama.winterStoveLight.intensity = 2.1 * flicker;
+      this.diorama.winterStoveGlow.scale.set(1, 0.92 + flicker * 0.12, 1);
+    }
+
+    // Lightweight outdoor rain / snow particles right outside West & South windows
+    if (w === 'rainy') {
+      this.weatherParticleAccum += dt;
+      if (this.weatherParticleAccum >= 0.075) {
+        this.weatherParticleAccum = 0;
+        const wz = Math.max(1, Math.min(28, this.camFocus.z + (Math.random() - 0.5) * 14));
+        this.particles.emitRaindrop(-0.35 - Math.random() * 0.45, 4.8 + Math.random() * 1.4, wz);
+        if (this.camFocus.z > 16) {
+          const wx = Math.max(0.5, Math.min(10, this.camFocus.x + (Math.random() - 0.5) * 10));
+          this.particles.emitRaindrop(wx, 4.8 + Math.random() * 1.2, 29.7 + Math.random() * 0.45);
+        }
+      }
+    } else if (w === 'snowy') {
+      this.weatherParticleAccum += dt;
+      if (this.weatherParticleAccum >= 0.18) {
+        this.weatherParticleAccum = 0;
+        const wz = Math.max(1, Math.min(28, this.camFocus.z + (Math.random() - 0.5) * 14));
+        this.particles.emitSnowflake(-0.3 - Math.random() * 0.6, 4.2 + Math.random() * 1.4, wz);
+      }
+    }
+  }
+
+  private syncNeighborAndGifts(
+    snap: GameSnapshot,
+    dt: number,
+    timeNow: number,
+    isGuestInterpolated: boolean
+  ): void {
+    // 1. Placed 3D Osusowake Gifts (mikan crate / fresh veggie basket)
+    const activeGiftIds = new Set<number>();
+    for (const gift of snap.placedGifts) {
+      activeGiftIds.add(gift.id);
+      if (!this.giftMeshes.has(gift.id)) {
+        const mesh = createOsusowakeGiftMesh(gift.kind);
+        mesh.position.set(gift.x, 0, gift.y);
+        this.scene.add(mesh);
+        this.giftMeshes.set(gift.id, mesh);
+        // Celebrate newly placed gift with warm hearts!
+        this.particles.emitHeart(gift.x, 0.85, gift.y, true);
+        this.particles.emitHeart(gift.x + 0.18, 1.0, gift.y, false);
+      }
+    }
+    for (const [gid, mesh] of this.giftMeshes.entries()) {
+      if (!activeGiftIds.has(gid)) {
+        this.scene.remove(mesh);
+        this.giftMeshes.delete(gid);
+      }
+    }
+
+    // 2. Visiting Neighbor Cat
+    const nv = snap.neighborVisitor;
+    if (!nv) {
+      if (this.neighborVisual) {
+        this.scene.remove(this.neighborVisual.stand.root);
+        disposeCatStand(this.neighborVisual.stand);
+        this.neighborVisual = null;
+      }
+      return;
+    }
+
+    if (!this.neighborVisual || this.neighborVisual.uid !== nv.uid) {
+      if (this.neighborVisual) {
+        this.scene.remove(this.neighborVisual.stand.root);
+        disposeCatStand(this.neighborVisual.stand);
+      }
+      const stand = createCatStand(nv.catId, 1.32, false);
+      this.scene.add(stand.root);
+      this.neighborVisual = {
+        uid: nv.uid,
+        stand,
+        smoothX: nv.x + 0.5,
+        smoothZ: nv.y + 0.5,
+      };
+    }
+
+    const targetX = nv.x + 0.5;
+    const targetZ = nv.y + 0.5;
+    if (!isGuestInterpolated) {
+      this.neighborVisual.smoothX = targetX;
+      this.neighborVisual.smoothZ = targetZ;
+    } else {
+      const k = 1 - Math.exp(-dt * 14);
+      this.neighborVisual.smoothX += (targetX - this.neighborVisual.smoothX) * k;
+      this.neighborVisual.smoothZ += (targetZ - this.neighborVisual.smoothZ) * k;
+    }
+
+    this.neighborVisual.stand.root.position.set(
+      this.neighborVisual.smoothX,
+      0,
+      this.neighborVisual.smoothZ
+    );
+
+    const isGreeting = nv.phase === 'greeting';
+    const hop = isGreeting
+      ? Math.abs(Math.sin(timeNow * 7.5)) * 0.25
+      : Math.abs(Math.sin(nv.animTime)) * 0.16;
+    const tilt = isGreeting ? Math.sin(timeNow * 7.5) * 0.14 : Math.sin(nv.animTime) * 0.08;
+    this.neighborVisual.stand.pivot.position.y = hop;
+    this.neighborVisual.stand.pivot.rotation.z = tilt;
+    this.neighborVisual.stand.pivot.scale.set(nv.facing < 0 ? -1 : 1, 1, 1);
+
+    if (isGreeting) {
+      this.neighborHeartAccum += dt;
+      if (this.neighborHeartAccum >= 0.75) {
+        this.neighborHeartAccum = 0;
+        this.particles.emitHeart(this.neighborVisual.smoothX, 1.35, this.neighborVisual.smoothZ, true);
+      }
+    }
+  }
+
+  private syncMakanaiFeast(snap: GameSnapshot, dt: number): void {
+    const isMakanai = snap.phase === 'makanai';
+    this.diorama.makanaiFeastGroup.visible = isMakanai;
+    if (!isMakanai) return;
+
+    this.makanaiFxAccum += dt;
+    if (this.makanaiFxAccum >= 0.42) {
+      this.makanaiFxAccum = 0;
+      // Cozy rising steam from Makanai soup bowls on Table ③
+      this.particles.emitSteam(
+        4.0 + (Math.random() - 0.5) * 2.2,
+        1.05,
+        19.0 + (Math.random() - 0.5) * 0.9
+      );
+      // Floating cheerful notes & warm hearts around the gathered team!
+      if (Math.random() < 0.65) {
+        const px = 4.0 + (Math.random() - 0.5) * 3.0;
+        const pz = 18.8 + (Math.random() - 0.5) * 2.6;
+        if (Math.random() < 0.5) {
+          this.particles.emitHeart(px, 1.45, pz, Math.random() < 0.5);
+        } else {
+          this.particles.emitPlayNote(px, 1.45, pz);
+        }
+      }
+    }
+  }
+
+  private updateCamera(snap: GameSnapshot, dt: number, localSlot: PlayerSlot): void {
+    const isMakanai = snap.phase === 'makanai';
+    const localPv = this.playerVisuals.get(localSlot);
+    const px = isMakanai ? 4.0 : localPv ? localPv.smoothX : snap.player.x + 0.5;
+    const pz = isMakanai ? 18.85 : localPv ? localPv.smoothZ : snap.player.y + 0.5;
+
+    const clampedX = isMakanai ? px : Math.max(5.8, Math.min(MAP_COLS - 5.8, px));
+    const clampedZ = isMakanai ? pz : Math.max(5.0, Math.min(MAP_ROWS - 4.4, pz));
 
     if (!this.camInitialized) {
       this.camFocus.set(clampedX, 0.35, clampedZ);
       this.camInitialized = true;
     } else {
-      const smooth = 1 - Math.exp(-dt * 5.8);
+      const smooth = 1 - Math.exp(-dt * (isMakanai ? 3.2 : 5.8));
       this.camFocus.x += (clampedX - this.camFocus.x) * smooth;
       this.camFocus.z += (clampedZ - this.camFocus.z) * smooth;
     }
 
     const aspect = this.viewW / Math.max(1, this.viewH);
-    const pitchRad = THREE.MathUtils.degToRad(54);
-    const camDist = aspect > 1.85 ? 13.8 : 15.0;
+    const pitchRad = THREE.MathUtils.degToRad(isMakanai ? 49 : 54);
+    const camDist = isMakanai
+      ? aspect > 1.85
+        ? 10.2
+        : 11.2
+      : aspect > 1.85
+        ? 13.8
+        : 15.0;
     const heightY = Math.sin(pitchRad) * camDist;
     const backZ = Math.cos(pitchRad) * camDist;
 
@@ -446,17 +682,49 @@ export class ThreeGameRenderer {
 
       pv.stand.root.position.set(pv.smoothX, 0, pv.smoothZ);
 
-      const hop = p.isMoving
-        ? Math.abs(Math.sin(p.animTime)) * 0.2
-        : Math.sin(p.animTime) * 0.025;
-      const tilt = p.isMoving
-        ? Math.sin(p.animTime) * 0.1
-        : p.busyAction
-          ? Math.sin(timeNow * 14) * 0.11
-          : 0;
+      const isMakanai = snap.phase === 'makanai';
+      let hop = isMakanai
+        ? Math.abs(Math.sin(p.animTime)) * 0.1
+        : p.isMoving
+          ? Math.abs(Math.sin(p.animTime)) * 0.2
+          : Math.sin(p.animTime) * 0.025;
+      let tilt = isMakanai
+        ? Math.sin(p.animTime * 0.8) * 0.06
+        : p.isMoving
+          ? Math.sin(p.animTime) * 0.1
+          : p.busyAction
+            ? Math.sin(timeNow * 14) * 0.11
+            : 0;
+      let bowPitch = 0;
 
-      pv.stand.pivot.position.y = hop;
+      // Cat Meow / Purr / Bow Emote Animations & Burst Particles!
+      if (p.emote && p.emote.remainingSec > 0) {
+        const elapsed = Math.max(0, 2.0 - p.emote.remainingSec);
+        const prevSeq = this.seenEmoteSeq.get(p.slot) ?? 0;
+        const justTriggered = p.emote.seq !== prevSeq;
+        if (justTriggered) {
+          this.seenEmoteSeq.set(p.slot, p.emote.seq);
+          if (p.emote.kind === 'purr') {
+            this.particles.emitHeart(pv.smoothX, 1.32, pv.smoothZ, true);
+            this.particles.emitHeart(pv.smoothX + 0.18, 1.48, pv.smoothZ, false);
+          } else if (p.emote.kind === 'meow') {
+            this.particles.emitPlayNote(pv.smoothX, 1.38, pv.smoothZ);
+          } else {
+            this.particles.emitSparkle(pv.smoothX, 1.25, pv.smoothZ, '#9ae6b4');
+          }
+        }
+        if (p.emote.kind === 'meow' && elapsed < 0.7) {
+          hop += Math.abs(Math.sin((elapsed / 0.35) * Math.PI)) * 0.28;
+        } else if (p.emote.kind === 'purr') {
+          tilt += Math.sin(timeNow * 11) * 0.13;
+        } else if (p.emote.kind === 'bow' && elapsed < 0.9) {
+          bowPitch = Math.sin((elapsed / 0.9) * Math.PI) * 0.44;
+        }
+      }
+
+      pv.stand.pivot.position.y = (isMakanai ? 0.14 : 0) + hop;
       pv.stand.pivot.rotation.z = tilt;
+      pv.stand.pivot.rotation.x = bowPitch;
       pv.stand.pivot.scale.set(p.facing < 0 ? -1 : 1, 1, 1);
 
       if (pv.stand.ring) {
@@ -931,18 +1199,66 @@ export class ThreeGameRenderer {
       }
     };
 
-    // 0. Multiplayer 1P / 2P / 3P / 4P overhead player tags!
-    if (snap.players.length > 1) {
-      for (const pl of snap.players) {
-        if (!pl.active) continue;
-        const pv = this.playerVisuals.get(pl.slot);
-        const px = pv ? pv.smoothX : pl.x + 0.5;
-        const pz = pv ? pv.smoothZ : pl.y + 0.5;
+    // 0. Multiplayer 1P / 2P / 3P / 4P overhead player tags + Cat Emote Bubbles (works in Play & Makanai!)
+    for (const pl of snap.players) {
+      if (!pl.active) continue;
+      const pv = this.playerVisuals.get(pl.slot);
+      const px = pv ? pv.smoothX : pl.x + 0.5;
+      const pz = pv ? pv.smoothZ : pl.y + 0.5;
+
+      if (snap.players.length > 1) {
         const tone =
           pl.slot === 1 ? 'p1' : pl.slot === 2 ? 'p2' : pl.slot === 3 ? 'p3' : 'p4';
         const label = pl.slot === localSlot ? `${pl.slot}P（自分）` : `${pl.slot}P`;
         addTarget(`player-tag-${pl.slot}`, px, 1.85, pz, null, { text: label, tone });
       }
+
+      if (pl.emote && pl.emote.remainingSec > 0) {
+        const emoteMap = {
+          meow: { text: '🐾 にゃー♪', tone: 'emote_meow' as const },
+          purr: { text: '💛 ごろごろ〜', tone: 'emote_purr' as const },
+          bow: { text: '🙇 ぺこり', tone: 'emote_bow' as const },
+        };
+        const em = emoteMap[pl.emote.kind];
+        const emY = snap.players.length > 1 ? 2.38 : 1.92;
+        addTarget(`player-emote-${pl.slot}`, px, emY, pz, null, em);
+      }
+    }
+
+    // 0b. Neighbor Osusowake Visitor bubble
+    if (snap.neighborVisitor && this.neighborVisual && snap.neighborVisitor.bubbleText) {
+      addTarget(
+        `neighbor-${snap.neighborVisitor.uid}`,
+        this.neighborVisual.smoothX,
+        1.8,
+        this.neighborVisual.smoothZ,
+        null,
+        { text: snap.neighborVisitor.bubbleText, tone: 'neighbor' }
+      );
+    }
+
+    // In Makanai Time, keep the postcard clean: Chef bubble + Player tags/emotes + Floating texts only!
+    if (snap.phase === 'makanai') {
+      if (snap.chef.bubbleText) {
+        addTarget('chef-makanai', this.chefSmoothX, 1.95, this.chefSmoothZ, null, {
+          text: snap.chef.bubbleText,
+          tone: 'chef',
+        });
+      }
+      for (const ef of snap.effects) {
+        const ep = this.projectWorld(ef.x, 1.85 + (1 - ef.life / ef.maxLife) * 0.7, ef.y);
+        if (ep.inView) {
+          floatingTexts.push({
+            id: ef.id,
+            screenX: ep.sx,
+            screenY: ep.sy,
+            text: ef.text,
+            color: ef.color,
+            alpha: Math.max(0, Math.min(1, ef.life / ef.maxLife)),
+          });
+        }
+      }
+      return { edgeMarkers: [], bubbles, progressBars: [], floatingTexts };
     }
 
     // 1. Customers

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SeasonKind } from '../../data/islandWeather';
 import {
   DECOR_RECTS,
   MAP_COLS,
@@ -37,6 +38,10 @@ export interface DioramaHandles {
   stoveSkillet: THREE.Group;
   pendantLights: THREE.PointLight[];
   cutawayWalls: THREE.Mesh[]; // Foreground interior walls that gently fade when camera looks through
+  seasonalGroups: Record<SeasonKind, THREE.Group>;
+  winterStoveGlow: THREE.Mesh;
+  winterStoveLight: THREE.PointLight;
+  makanaiFeastGroup: THREE.Group;
 }
 
 export function buildKominkaDiorama(map: MapData): DioramaHandles {
@@ -888,12 +893,6 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
         );
         redBase.position.set(cx, 0.05, cz);
         root.add(redBase);
-        const glow = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.2, 0.2, 0.16, 12),
-          new THREE.MeshBasicMaterial({ color: '#ff9636' })
-        );
-        glow.position.set(cx, 0.48, cz);
-        root.add(glow);
         // Round wire guard ring
         const guard = new THREE.Mesh(
           new THREE.TorusGeometry(0.42, 0.02, 8, 24),
@@ -977,6 +976,98 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
     pendantLights.push(pt);
   }
 
+  // ---- 7. Seasonal 3D Accents (Spring flowers / Summer lush greens / Autumn warm tones / Winter stove fire) ----
+  const springGroup = new THREE.Group();
+  const summerGroup = new THREE.Group();
+  const autumnGroup = new THREE.Group();
+  const winterGroup = new THREE.Group();
+
+  const addFlowerVase = (
+    parent: THREE.Group,
+    x: number,
+    y: number,
+    z: number,
+    bloomColors: string[],
+    leafColor: string
+  ) => {
+    const vase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.14, 0.28, 10),
+      new THREE.MeshStandardMaterial({ color: '#efe5d3', roughness: 0.5 })
+    );
+    vase.position.set(x, y + 0.14, z);
+    vase.castShadow = true;
+    parent.add(vase);
+
+    const leafMat = new THREE.MeshStandardMaterial({ color: leafColor, roughness: 0.7 });
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), leafMat);
+    leaf.scale.set(1.1, 0.65, 1.1);
+    leaf.position.set(x, y + 0.31, z);
+    parent.add(leaf);
+
+    bloomColors.forEach((col, i) => {
+      const ang = (i / bloomColors.length) * Math.PI * 2;
+      const b = new THREE.Mesh(
+        new THREE.SphereGeometry(0.085, 8, 8),
+        new THREE.MeshStandardMaterial({ color: col, roughness: 0.6 })
+      );
+      b.position.set(x + Math.cos(ang) * 0.11, y + 0.38 + (i % 2) * 0.05, z + Math.sin(ang) * 0.11);
+      parent.add(b);
+    });
+  };
+
+  // Spring: pastel sakura blossoms near windows & entrance
+  addFlowerVase(springGroup, 0.9, 0.0, 11.4, ['#ffb8cf', '#ffd9e6', '#ffa3c0'], '#8ec472');
+  addFlowerVase(springGroup, 0.9, 0.0, 21.4, ['#ffd9e6', '#ffb8cf', '#fff0f5'], '#8ec472');
+  addFlowerVase(springGroup, 10.1, 0.0, 27.6, ['#ffb8cf', '#ffe2ec', '#ffd18a'], '#8ec472');
+
+  // Summer: lush Setouchi greenery right outside the west & south windows + vibrant entrance planter
+  const summerBushMat = new THREE.MeshStandardMaterial({ color: '#338243', roughness: 0.8 });
+  const summerLeafMat = new THREE.MeshStandardMaterial({ color: '#4ca657', roughness: 0.75 });
+  for (const bz of [3.5, 13.8, 19.5, 25.2]) {
+    const bush = new THREE.Mesh(new THREE.SphereGeometry(0.62, 10, 8), summerBushMat);
+    bush.scale.set(0.65, 0.95, 1.35);
+    bush.position.set(-0.55, 0.55, bz);
+    summerGroup.add(bush);
+    const top = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 8), summerLeafMat);
+    top.position.set(-0.48, 1.05, bz + 0.18);
+    summerGroup.add(top);
+  }
+  addFlowerVase(summerGroup, 10.1, 0.0, 27.6, ['#ffe047', '#fff4a8', '#4ca657'], '#2c7a3b');
+
+  // Autumn: warm cosmos, amber leaves, and harvest tones
+  addFlowerVase(autumnGroup, 0.9, 0.0, 11.4, ['#de6b35', '#ebaa3b', '#c7482c'], '#a86b32');
+  addFlowerVase(autumnGroup, 0.9, 0.0, 21.4, ['#ebaa3b', '#d95b38', '#f2cf66'], '#a86b32');
+  addFlowerVase(autumnGroup, 10.1, 0.0, 27.6, ['#de6b35', '#f2c85b', '#c94c4c'], '#8f5a2c');
+
+  // Winter: warm flickering red-orange kerosene stove flame & cozy hearth PointLight!
+  const winterStoveGlow = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.21, 0.21, 0.18, 14),
+    new THREE.MeshBasicMaterial({ color: '#ff6d24' })
+  );
+  winterStoveGlow.position.set(1.5, 0.48, 7.5);
+  winterGroup.add(winterStoveGlow);
+
+  const winterStoveLight = new THREE.PointLight('#ff7e2e', 2.0, 7.5, 1.6);
+  winterStoveLight.position.set(1.5, 0.9, 7.5);
+  winterGroup.add(winterStoveLight);
+
+  const seasonalGroups: Record<SeasonKind, THREE.Group> = {
+    spring: springGroup,
+    summer: summerGroup,
+    autumn: autumnGroup,
+    winter: winterGroup,
+  };
+  for (const grp of Object.values(seasonalGroups)) {
+    grp.visible = false;
+    root.add(grp);
+  }
+
+  // ---- 8. Post-Shift "Makanai Time" 3D Feast on Table ③ (x=2..5, y=18..19) ----
+  const makanaiFeastGroup = buildMakanaiFeastGroup();
+  makanaiFeastGroup.position.set(4.0, 0.79, 19.0);
+  makanaiFeastGroup.visible = false;
+  root.add(makanaiFeastGroup);
+
   return {
     root,
     raycastFloor,
@@ -987,7 +1078,163 @@ export function buildKominkaDiorama(map: MapData): DioramaHandles {
     stoveSkillet,
     pendantLights,
     cutawayWalls,
+    seasonalGroups,
+    winterStoveGlow,
+    winterStoveLight,
+    makanaiFeastGroup,
   };
+}
+
+/** 営業後の「みんなでまかないタイム」用3Dごちそうセット（テーブル③上に配置） */
+function buildMakanaiFeastGroup(): THREE.Group {
+  const g = new THREE.Group();
+  const trayWoodMat = new THREE.MeshStandardMaterial({ color: '#ba864e', roughness: 0.7 });
+  const plateWhiteMat = new THREE.MeshStandardMaterial({ color: '#fffaf0', roughness: 0.35 });
+  const bowlMat = new THREE.MeshStandardMaterial({ color: '#5c3b28', roughness: 0.5 });
+  const soupMat = new THREE.MeshStandardMaterial({ color: '#e8a642', roughness: 0.25 });
+  const saladMat = new THREE.MeshStandardMaterial({ color: '#6cb852', roughness: 0.7 });
+  const mainColors = ['#d97434', '#cf5c36', '#e39b36', '#c76846'];
+
+  // 4 colorful makanai lunch sets arranged around Table ③
+  const seatOffsets: [number, number][] = [
+    [-1.15, -0.45],
+    [1.1, -0.45],
+    [-0.95, 0.45],
+    [0.95, 0.45],
+  ];
+  seatOffsets.forEach(([ox, oz], idx) => {
+    const t = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.04, 0.46), trayWoodMat);
+    t.position.set(ox, 0.02, oz);
+    t.castShadow = true;
+    g.add(t);
+
+    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 0.035, 12), plateWhiteMat);
+    plate.position.set(ox - 0.14, 0.055, oz);
+    g.add(plate);
+
+    const main = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 10, 8),
+      new THREE.MeshStandardMaterial({ color: mainColors[idx % mainColors.length], roughness: 0.55 })
+    );
+    main.scale.set(1.2, 0.65, 0.95);
+    main.position.set(ox - 0.14, 0.095, oz);
+    g.add(main);
+
+    const veg = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), saladMat);
+    veg.position.set(ox + 0.08, 0.08, oz - 0.08);
+    g.add(veg);
+
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.075, 0.09, 12), bowlMat);
+    bowl.position.set(ox + 0.18, 0.085, oz + 0.07);
+    g.add(bowl);
+
+    const soup = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.02, 12), soupMat);
+    soup.position.set(ox + 0.18, 0.125, oz + 0.07);
+    g.add(soup);
+  });
+
+  // Central Osakishimojima mikan basket + warm teapot
+  const basket = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.28, 0.22, 0.12, 12),
+    new THREE.MeshStandardMaterial({ color: '#c49354', roughness: 0.85 })
+  );
+  basket.position.set(0, 0.06, 0);
+  basket.castShadow = true;
+  g.add(basket);
+
+  const mikanMat = new THREE.MeshStandardMaterial({ color: '#f58c24', roughness: 0.45 });
+  const mOffsets: [number, number, number][] = [
+    [-0.08, 0.14, -0.05],
+    [0.09, 0.14, -0.04],
+    [0, 0.14, 0.08],
+    [0.01, 0.21, 0],
+  ];
+  for (const [mx, my, mz] of mOffsets) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), mikanMat);
+    m.scale.set(1, 0.84, 1);
+    m.position.set(mx, my, mz);
+    g.add(m);
+  }
+
+  return g;
+}
+
+/** ご近所さんのおすそ分け3Dオブジェクト（みかん箱／採れたて野菜カゴ） */
+export function createOsusowakeGiftMesh(kind: 'mikan_box' | 'veggie_basket'): THREE.Group {
+  const g = new THREE.Group();
+  if (kind === 'mikan_box') {
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(0.68, 0.36, 0.52),
+      new THREE.MeshStandardMaterial({ color: '#cfa167', roughness: 0.85 })
+    );
+    box.position.y = 0.18;
+    box.castShadow = true;
+    box.receiveShadow = true;
+    g.add(box);
+
+    const mikanMat = new THREE.MeshStandardMaterial({ color: '#f5891f', roughness: 0.45 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: '#4d9c44', roughness: 0.7 });
+    const spots: [number, number, number][] = [
+      [-0.18, 0.38, -0.1],
+      [0, 0.39, -0.1],
+      [0.18, 0.38, -0.1],
+      [-0.14, 0.38, 0.1],
+      [0.06, 0.39, 0.1],
+      [0.2, 0.38, 0.08],
+      [-0.04, 0.47, 0.0],
+    ];
+    for (const [x, y, z] of spots) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 10), mikanMat);
+      m.scale.set(1, 0.84, 1);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      g.add(m);
+    }
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.02, 0.05), leafMat);
+    leaf.position.set(0.02, 0.55, 0);
+    leaf.rotation.z = 0.3;
+    g.add(leaf);
+  } else {
+    const basket = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.36, 0.28, 0.32, 12),
+      new THREE.MeshStandardMaterial({ color: '#b58449', roughness: 0.88 })
+    );
+    basket.position.y = 0.16;
+    basket.castShadow = true;
+    basket.receiveShadow = true;
+    g.add(basket);
+
+    // Cabbage, tomatoes, potatoes, green leek peeking out
+    const cabbage = new THREE.Mesh(
+      new THREE.SphereGeometry(0.16, 10, 10),
+      new THREE.MeshStandardMaterial({ color: '#78bf56', roughness: 0.7 })
+    );
+    cabbage.position.set(-0.1, 0.34, -0.05);
+    g.add(cabbage);
+
+    const potatoMat = new THREE.MeshStandardMaterial({ color: '#c49860', roughness: 0.8 });
+    const p1 = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 8), potatoMat);
+    p1.scale.set(1.2, 0.85, 0.9);
+    p1.position.set(0.12, 0.33, 0.08);
+    g.add(p1);
+
+    const tomatoMat = new THREE.MeshStandardMaterial({ color: '#e04f3e', roughness: 0.4 });
+    const t1 = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), tomatoMat);
+    t1.position.set(0.12, 0.35, -0.09);
+    g.add(t1);
+    const t2 = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 10), tomatoMat);
+    t2.position.set(-0.08, 0.35, 0.13);
+    g.add(t2);
+
+    const carrot = new THREE.Mesh(
+      new THREE.ConeGeometry(0.055, 0.28, 8),
+      new THREE.MeshStandardMaterial({ color: '#eb7923', roughness: 0.6 })
+    );
+    carrot.position.set(0.02, 0.42, 0.02);
+    carrot.rotation.z = -0.45;
+    g.add(carrot);
+  }
+  return g;
 }
 
 function createAntiqueChairMesh(legMat: THREE.Material, seatMat: THREE.Material): THREE.Group {

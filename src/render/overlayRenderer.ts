@@ -223,6 +223,10 @@ export class OverlayRenderer {
       chef: { bg: '#fff6e3', fg: '#7a3f15', border: '#d98a3b' },
       dressing: { bg: '#f4fce8', fg: '#3c6e22', border: '#7ebf4b' },
       register: { bg: '#fff6d6', fg: '#7a4508', border: '#e39a24' },
+      neighbor: { bg: '#fff7e8', fg: '#804114', border: '#e08d3c' },
+      emote_meow: { bg: '#fff9e0', fg: '#7a480a', border: '#e6a82e' },
+      emote_purr: { bg: '#fff0f5', fg: '#9c2d5b', border: '#eb7aa8' },
+      emote_bow: { bg: '#eafaf2', fg: '#1e6948', border: '#52b886' },
       p1: { bg: '#ef5350', fg: '#ffffff', border: '#ffffff' },
       p2: { bg: '#3b82f6', fg: '#ffffff', border: '#ffffff' },
       p3: { bg: '#eab308', fg: '#3b2406', border: '#ffffff' },
@@ -235,7 +239,10 @@ export class OverlayRenderer {
       b.tone === 'orderA' ||
       b.tone === 'orderB' ||
       b.tone === 'tea' ||
-      b.tone === 'register'
+      b.tone === 'register' ||
+      b.tone === 'emote_meow' ||
+      b.tone === 'emote_purr' ||
+      b.tone === 'neighbor'
         ? Math.sin(timeNow * 5 + b.screenX * 0.02) * 3
         : 0;
     const x = Math.max(64, Math.min(this.width - 64, b.screenX));
@@ -245,7 +252,7 @@ export class OverlayRenderer {
     ctx.font = '800 12.5px "M PLUS Rounded 1c", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const maxBubbleW = b.tone === 'register' ? 270 : 210;
+    const maxBubbleW = b.tone === 'register' || b.tone === 'neighbor' || b.tone === 'chef' ? 290 : 210;
     const w = Math.min(maxBubbleW, ctx.measureText(b.text).width + 18);
     const h = 25;
 

@@ -250,6 +250,44 @@ export interface ChefEntity {
   bubbleTimer: number;
 }
 
+export type CatEmoteKind = 'meow' | 'purr' | 'bow';
+
+export interface PlayerEmoteState {
+  kind: CatEmoteKind;
+  remainingSec: number; // counts down from 2.0 -> 0
+  seq: number;
+}
+
+export type GamePhase = 'play' | 'makanai' | 'result';
+
+export interface PlacedGift {
+  id: number;
+  kind: 'mikan_box' | 'veggie_basket';
+  x: number;
+  y: number;
+}
+
+export interface NeighborVisitorState {
+  uid: number;
+  catId: string;
+  giftKind: 'mikan_box' | 'veggie_basket';
+  spotId: number;
+  x: number;
+  y: number;
+  facing: number;
+  phase: 'entering' | 'greeting' | 'leaving';
+  timer: number;
+  animTime: number;
+  bubbleText: string | null;
+  path: GridPoint[];
+}
+
+export interface ActiveBroadcastState {
+  id: number;
+  text: string;
+  remainingSec: number;
+}
+
 export interface PlayerEntity {
   slot: PlayerSlot;
   catId: string;
@@ -269,6 +307,8 @@ export interface PlayerEntity {
   pendingInteractTarget: PendingTarget | null;
   busyAction: BusyAction | null;
   activeHint: InteractHint | null;
+  emote: PlayerEmoteState | null;
+  emoteCooldown: number;
   footstepAccum: number;
 }
 

@@ -1,6 +1,7 @@
 import { getAllLoadedSprites, getCatSprite } from '../assets/spriteLoader';
 import { getCatById, PLAYABLE_CATS } from '../data/cats';
 import { DIFFICULTIES, SHIFT_DURATION_SECONDS } from '../data/difficulty';
+import { formatEnvironmentBadge, type IslandEnvironment } from '../data/islandWeather';
 import { TABLES } from '../data/mapLayout';
 import {
   clearRankings,
@@ -13,6 +14,7 @@ import { getIngredientById, PASSCODE_INGREDIENTS } from '../net/passcode';
 import type { LobbyMember } from '../net/protocol';
 import {
   PLAYER_SLOT_COLORS,
+  type ActiveBroadcastState,
   type ActiveRegisterSession,
   type DailyMenu,
   type DifficultyKey,
@@ -58,6 +60,8 @@ export class UIController {
   private toastTimer: number | null = null;
   private ticketDomMap = new Map<number, TicketDom>();
   private lastRegRenderKey = '';
+  private lastBroadcastKey = '';
+  private lastMakanaiStateKey = '';
   private onLobbySelfCardClick?: () => void;
   private resultPage: 'summary' | 'awards' = 'summary';
   private resultIsCoop = false;
@@ -893,6 +897,70 @@ export class UIController {
 
     root.append(head, icons, cookBarEl);
     return { root, seatEl, choiceEl, tagEl, sideEl, soupEl, mainEl, cookBarEl, cookFillEl };
+  }
+
+  public updateWeatherBadges(env: IslandEnvironment): void {
+    const titleEl = document.getElementById('title-weather-badge');
+    if (titleEl) {
+      const txt = formatEnvironmentBadge(env, false);
+      if (titleEl.textContent !== txt) titleEl.textContent = txt;
+    }
+    const hudEl = document.getElementById('hud-weather-badge');
+    if (hudEl) {
+      const txt = formatEnvironmentBadge(env, true);
+      if (hudEl.textContent !== txt) hudEl.textContent = txt;
+    }
+  }
+
+  public updateBroadcastBar(broadcast: ActiveBroadcastState | null): void {
+    const bar = document.getElementById('island-broadcast-bar');
+    const textEl = document.getElementById('island-broadcast-text');
+    if (!bar || !textEl) return;
+    const key = broadcast ? `${broadcast.id}|${broadcast.text}` : '';
+    if (key === this.lastBroadcastKey) return;
+    this.lastBroadcastKey = key;
+    if (broadcast) {
+      textEl.textContent = broadcast.text;
+      bar.classList.remove('hidden');
+    } else {
+      bar.classList.add('hidden');
+    }
+  }
+
+  public updateMakanaiUi(
+    isMakanai: boolean,
+    role: NetRole,
+    remainingSec: number
+  ): void {
+    const stage = document.getElementById('canvas-stage');
+    const overlay = document.getElementById('makanai-overlay');
+    const skipBtn = document.getElementById('btn-skip-makanai');
+    const guestPill = document.getElementById('makanai-guest-pill');
+    const secCeil = Math.max(0, Math.ceil(remainingSec));
+    const key = `${isMakanai}|${role}|${isMakanai ? secCeil : 0}`;
+    if (key === this.lastMakanaiStateKey) return;
+    this.lastMakanaiStateKey = key;
+
+    stage?.classList.toggle('in-makanai', isMakanai);
+    overlay?.classList.toggle('hidden', !isMakanai);
+    if (!isMakanai) return;
+
+    const isGuest = role === 'guest';
+    if (skipBtn) {
+      skipBtn.classList.toggle('hidden', isGuest);
+      skipBtn.textContent = secCeil > 0 ? `リザルトへ進む ▶ (${secCeil})` : 'リザルトへ進む ▶';
+    }
+    if (guestPill) {
+      guestPill.classList.toggle('hidden', !isGuest);
+      guestPill.textContent = secCeil > 0 ? `🍽️ まかないタイム中… (${secCeil}秒)` : '🍽️ まかないタイム中…';
+    }
+  }
+
+  public setEmoteCooldownVisual(onCooldown: boolean): void {
+    const bar = document.getElementById('emote-bar');
+    if (bar) {
+      bar.classList.toggle('is-cooldown', onCooldown);
+    }
   }
 
   public clearOrderTickets(): void {

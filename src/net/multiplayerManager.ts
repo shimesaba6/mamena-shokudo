@@ -1,6 +1,12 @@
 import Peer, { type DataConnection } from 'peerjs';
 import { DEFAULT_PLAYER_CAT_ID, isPlayableCatId } from '../data/cats';
-import type { DailyMenu, DifficultyKey, EvaluationResult, PlayerSlot } from '../types/game';
+import type {
+  CatEmoteKind,
+  DailyMenu,
+  DifficultyKey,
+  EvaluationResult,
+  PlayerSlot,
+} from '../types/game';
 import { buildRoomPeerId } from './passcode';
 import type {
   GuestToHostMsg,
@@ -30,6 +36,7 @@ export interface MultiplayerCallbacks {
   onGuestClick: (slot: PlayerSlot, wx: number, wz: number) => void;
   onGuestRegisterPay: (slot: PlayerSlot, amount: 500 | 800) => void;
   onGuestRegisterClose: (slot: PlayerSlot) => void;
+  onGuestEmote: (slot: PlayerSlot, kind: CatEmoteKind) => void;
   onGuestDisconnected: (slot: PlayerSlot) => void;
   onHostDisconnected: () => void;
 }
@@ -234,6 +241,8 @@ export class MultiplayerManager {
             this.cb.onGuestRegisterPay(assigned!, msg.amount);
           } else if (msg.type === 'guest_register_close') {
             this.cb.onGuestRegisterClose(assigned!);
+          } else if (msg.type === 'guest_emote') {
+            this.cb.onGuestEmote(assigned!, msg.kind);
           } else if (msg.type === 'guest_set_cat') {
             if (isPlayableCatId(msg.catId)) {
               this.slotCatIds[assigned!] = msg.catId;
@@ -522,6 +531,12 @@ export class MultiplayerManager {
   public sendGuestRegisterClose(): void {
     if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
     this.sendToConn(this.hostConn, { type: 'guest_register_close' });
+  }
+
+  /** Guest -> Host: cat meow/purr/bow emote action */
+  public sendGuestEmote(kind: CatEmoteKind): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.sendToConn(this.hostConn, { type: 'guest_emote', kind });
   }
 
   public leaveRoom(): void {
