@@ -2,7 +2,12 @@ import * as THREE from 'three';
 import { createDefaultEnvironment, type IslandEnvironment } from '../../data/islandWeather';
 import { MAP_COLS, MAP_ROWS, STATIONS, TABLES, TRAY_SLOTS } from '../../data/mapLayout';
 import type { GameEngine, GameSnapshot } from '../../engine/gameEngine';
-import { PLAYER_SLOT_COLORS, type PlayerSlot } from '../../types/game';
+import {
+  PLAYER_SLOT_COLORS,
+  type CustomerCarryKind,
+  type CustomerState,
+  type PlayerSlot,
+} from '../../types/game';
 import { createCatStand, disposeCatStand, type CatStandHandle } from './catBillboard';
 import {
   buildKominkaDiorama,
@@ -12,10 +17,12 @@ import {
 import {
   buildCarryPropGroup,
   createCakeSliceMesh,
+  createCleanDishesMesh,
   createCoffeeMugMesh,
   createDirtyDishesMesh,
   createEventDishMesh,
   createMikanPeelClusterMesh,
+  createPuddingMesh,
   createTeacupMesh,
   createTrayVisual,
   syncTrayVisual,
@@ -102,6 +109,7 @@ interface TableMiniatures {
   eventDish: THREE.Group;
   cafeCoffee: THREE.Group;
   cafeCake: THREE.Group;
+  cafePudding: THREE.Group;
   dirtyStack: THREE.Group;
 }
 
@@ -122,6 +130,11 @@ interface SmoothCustEntry {
   smoothX: number;
   smoothZ: number;
   initialized: boolean;
+  lastCarryKind: CustomerCarryKind;
+  dirtyMesh: THREE.Group | null;
+  cleanMesh: THREE.Group | null;
+  washParticleAccum: number;
+  prevState: CustomerState;
 }
 
 export class ThreeGameRenderer {
@@ -267,6 +280,11 @@ export class ThreeGameRenderer {
       cafeCake.visible = false;
       this.scene.add(cafeCake);
 
+      const cafePudding = createPuddingMesh();
+      cafePudding.position.set(cx + 0.22, tableTopY, cz + 0.06);
+      cafePudding.visible = false;
+      this.scene.add(cafePudding);
+
       const dirtyStack = createDirtyDishesMesh();
       dirtyStack.position.set(cx + 0.14, tableTopY, cz + 0.04);
       dirtyStack.visible = false;
@@ -278,6 +296,7 @@ export class ThreeGameRenderer {
         eventDish,
         cafeCoffee,
         cafeCake,
+        cafePudding,
         dirtyStack,
       });
     }
@@ -658,13 +677,18 @@ export class ThreeGameRenderer {
         activeTeaIds.add(tea.id);
         let mesh = this.hangoutTeaMeshes.get(tea.id);
         if (!mesh) {
-          mesh = tea.kind === 'coffee' ? createCoffeeMugMesh() : createTeacupMesh();
+          mesh =
+            tea.kind === 'pudding'
+              ? createPuddingMesh()
+              : tea.kind === 'coffee'
+                ? createCoffeeMugMesh()
+                : createTeacupMesh();
           mesh.scale.setScalar(1.18);
           mesh.position.set(tea.x, 0.79, tea.y);
           this.scene.add(mesh);
           this.hangoutTeaMeshes.set(tea.id, mesh);
         }
-        if (emitSteamNow && Math.random() < 0.55) {
+        if (tea.kind !== 'pudding' && emitSteamNow && Math.random() < 0.55) {
           this.particles.emitSteam(tea.x, 1.02, tea.y);
         }
       }
@@ -895,7 +919,11 @@ export class ThreeGameRenderer {
               ? `event:${p.carry.eventId}`
               : p.carry.kind === 'tray_ready'
                 ? `tray:${p.carry.tableId}:${p.carry.menuChoice}`
-                : p.carry.kind;
+                : p.carry.kind === 'pudding'
+                  ? `pudding:${p.carry.recipeId}`
+                  : p.carry.kind === 'cafe_pudding_set'
+                    ? `cafe_pudding:${p.carry.recipeId}`
+                    : p.carry.kind;
       if (carryKey !== pv.lastCarryKey) {
         pv.lastCarryKey = carryKey;
         while (pv.stand.carryMount.children.length > 0) {
@@ -980,7 +1008,17 @@ export class ThreeGameRenderer {
       let entry = this.customerStands.get(c.uid);
       if (!entry) {
         const stand = createCatStand(c.catId, 1.32, false);
-        entry = { stand, smoothX: c.x + 0.5, smoothZ: c.y + 0.5, initialized: true };
+        entry = {
+          stand,
+          smoothX: c.x + 0.5,
+          smoothZ: c.y + 0.5,
+          initialized: true,
+          lastCarryKind: 'none',
+          dirtyMesh: null,
+          cleanMesh: null,
+          washParticleAccum: 0,
+          prevState: c.state,
+        };
         this.customerStands.set(c.uid, entry);
         this.scene.add(stand.root);
       }
@@ -1003,13 +1041,19 @@ export class ThreeGameRenderer {
         c.state === 'entering' ||
         c.state === 'walking_to_register' ||
         c.state === 'leaving' ||
-        (c.state === 'waiting_register' && c.path.length > 0);
+        ((c.state === 'waiting_register' ||
+          c.state === 'self_to_sink' ||
+          c.state === 'self_to_cupboard') &&
+          c.path.length > 0);
       const isSeated =
         !isWalking &&
         c.state !== 'waiting_register' &&
         c.state !== 'register_sleeping' &&
         c.state !== 'register_browsing' &&
-        c.state !== 'paying';
+        c.state !== 'paying' &&
+        c.state !== 'self_to_sink' &&
+        c.state !== 'self_washing' &&
+        c.state !== 'self_to_cupboard';
       const seatLift = isSeated ? 0.2 : 0;
 
       let hop = 0;
@@ -1020,6 +1064,14 @@ export class ThreeGameRenderer {
       if (isWalking) {
         hop = Math.abs(Math.sin(c.animTime)) * 0.16;
         tilt = Math.sin(c.animTime) * 0.09;
+      } else if (c.state === 'self_washing') {
+        hop = Math.abs(Math.sin(timeNow * 10 + c.uid)) * 0.05;
+        tilt = Math.sin(timeNow * 14 + c.uid) * 0.12;
+        entry.washParticleAccum += dt;
+        if (entry.washParticleAccum >= 0.18) {
+          entry.washParticleAccum = 0;
+          this.particles.emitWashBubbles(entry.smoothX - 0.55, 0.9, entry.smoothZ);
+        }
       } else if (c.state === 'sleeping' || c.state === 'register_sleeping') {
         const breathe = Math.sin(timeNow * 2.1 + c.uid) * 0.06;
         tilt = c.facing >= 0 ? -1.18 : 1.18;
@@ -1048,6 +1100,35 @@ export class ThreeGameRenderer {
       entry.stand.pivot.position.y = seatLift + hop;
       entry.stand.pivot.rotation.z = tilt;
       entry.stand.pivot.scale.set(sx, sy, 1);
+
+      // Emit celebratory heart burst on both Host & Guest when local cat finishes storing dishes!
+      if (entry.prevState === 'self_to_cupboard' && c.state === 'walking_to_register') {
+        this.particles.emitHeart(entry.smoothX, 1.38, entry.smoothZ, true);
+        this.particles.emitHeart(entry.smoothX + 0.18, 1.54, entry.smoothZ, false);
+        this.particles.emitSparkle(entry.smoothX - 0.2, 1.25, entry.smoothZ, '#ffe066');
+      }
+      entry.prevState = c.state;
+
+      // Lazy-cached carried dish meshes (ZERO per-frame geometry/material allocation!)
+      const carryKind = c.carryKind ?? 'none';
+      if (carryKind !== entry.lastCarryKind) {
+        entry.lastCarryKind = carryKind;
+        if (carryKind === 'dirty_dishes' && !entry.dirtyMesh) {
+          entry.dirtyMesh = createDirtyDishesMesh();
+          entry.dirtyMesh.scale.setScalar(1.18);
+          entry.stand.carryMount.add(entry.dirtyMesh);
+        }
+        if (carryKind === 'clean_dishes' && !entry.cleanMesh) {
+          entry.cleanMesh = createCleanDishesMesh();
+          entry.cleanMesh.scale.setScalar(1.18);
+          entry.stand.carryMount.add(entry.cleanMesh);
+        }
+        if (entry.dirtyMesh) entry.dirtyMesh.visible = carryKind === 'dirty_dishes';
+        if (entry.cleanMesh) entry.cleanMesh.visible = carryKind === 'clean_dishes';
+      }
+      if (carryKind !== 'none') {
+        entry.stand.carryMount.position.set(c.facing * 0.32, 0.52 + hop * 0.7, 0.4);
+      }
     }
 
     for (const [uid, entry] of this.customerStands.entries()) {
@@ -1089,6 +1170,7 @@ export class ThreeGameRenderer {
       }
       mini.cafeCoffee.visible = Boolean(rt.hasCafeCoffee && !rt.dirty);
       mini.cafeCake.visible = Boolean(rt.hasCafeCake && !rt.dirty);
+      mini.cafePudding.visible = Boolean(rt.hasCafePudding && !rt.dirty);
     }
 
     const activeSlots = new Set<number>();
@@ -1518,11 +1600,14 @@ export class ThreeGameRenderer {
         );
       } else if (c.state === 'waiting_cafe' && c.cafeOrder) {
         const ord = c.cafeOrder;
-        const icons = `${!ord.coffeeServed ? '☕' : ''}${ord.needsCake && !ord.cakeServed ? '🍰' : ''}`;
+        const icons = `${!ord.coffeeServed ? '☕' : ''}${ord.needsCake && !ord.cakeServed ? '🍰' : ''}${ord.needsPudding && !ord.puddingServed ? '🍮' : ''}`;
         const holdingMatch =
-          snap.player.carry.kind === 'cafe_set' ||
+          (snap.player.carry.kind === 'cafe_set' && (!ord.coffeeServed || (ord.needsCake && !ord.cakeServed))) ||
+          (snap.player.carry.kind === 'cafe_pudding_set' &&
+            (!ord.coffeeServed || (ord.needsPudding && !ord.puddingServed))) ||
           (snap.player.carry.kind === 'coffee' && !ord.coffeeServed) ||
-          (snap.player.carry.kind === 'cake' && ord.needsCake && !ord.cakeServed);
+          (snap.player.carry.kind === 'cake' && ord.needsCake && !ord.cakeServed) ||
+          (snap.player.carry.kind === 'pudding' && Boolean(ord.needsPudding && !ord.puddingServed));
         addTarget(
           `cust-cafe-${c.uid}`,
           wx,
@@ -1530,14 +1615,14 @@ export class ThreeGameRenderer {
           wz,
           {
             kind: holdingMatch ? 'ready_food' : 'tea_order',
-            icon: '☕',
+            icon: ord.needsPudding && !ord.puddingServed ? '🍮' : '☕',
             badge: `${badge}${icons}`,
             priority: holdingMatch ? 10 : 9,
           },
           {
             text: holdingMatch
               ? `${badge} ${icons}お届け！`
-              : `${badge} ${ord.needsCake ? '☕🍰食後カフェ!' : '☕食後コーヒー!'}`,
+              : `${badge} ${ord.needsPudding ? '☕🍮手作りプリン!' : ord.needsCake ? '☕🍰食後カフェ!' : '☕食後コーヒー!'}`,
             tone: holdingMatch ? 'ready' : 'chef',
           }
         );
@@ -1588,6 +1673,17 @@ export class ThreeGameRenderer {
           showEdge ? { kind: 'register', icon: '💰', badge: regBadge, priority: 10 } : null,
           { text: bubbleText, tone: bubbleTone }
         );
+      } else if (
+        c.state === 'self_to_sink' ||
+        c.state === 'self_washing' ||
+        c.state === 'self_to_cupboard'
+      ) {
+        if (c.bubbleText) {
+          addTarget(`cust-self-${c.uid}`, wx, 1.78, wz, null, {
+            text: c.bubbleText,
+            tone: 'neighbor',
+          });
+        }
       } else if (c.bubbleText) {
         addTarget(`cust-${c.uid}`, wx, 1.75, wz, null, {
           text: c.bubbleText,

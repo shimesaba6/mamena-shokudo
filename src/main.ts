@@ -3,6 +3,7 @@ import { loadAllCatSprites } from './assets/spriteLoader';
 import { SoundEngine } from './audio/soundEngine';
 import {
   DEFAULT_PLAYER_CAT_ID,
+  getCatById,
   loadSavedPlayerCatId,
   savePlayerCatId,
 } from './data/cats';
@@ -14,6 +15,7 @@ import {
   type HangoutAmbientMode,
   type IslandEnvironment,
 } from './data/islandWeather';
+import { STATIONS } from './data/mapLayout';
 import { generateDailyMenu } from './data/menus';
 import { recordShiftSales } from './data/ranking';
 import { getActiveSeasonalEvent } from './data/seasonalEvents';
@@ -37,6 +39,7 @@ import type {
   SeasonalEventMenu,
 } from './types/game';
 import { BabanukiUiController } from './ui/babanukiUi';
+import { PuddingUiController } from './ui/puddingUi';
 import { TouchControls } from './ui/touchControls';
 import { UIController } from './ui/uiController';
 
@@ -64,6 +67,7 @@ async function bootstrap(): Promise<void> {
   let hangoutAmbientMode: HangoutAmbientMode = 'auto';
   let userPaused = false;
   let localEmoteCooldownUntil = 0;
+  let pendingOpenPuddingOnArrive = false;
 
   const syncHangoutAmbientAudio = (fadeSec = 1.0) => {
     const track = resolveHangoutAmbientTrack(hangoutAmbientMode, currentWeatherEnv.weather);
@@ -268,6 +272,8 @@ async function bootstrap(): Promise<void> {
       sound.play('resultFanfare');
     }
     touchControls.resetJoystick();
+    pendingOpenPuddingOnArrive = false;
+    puddingUi.reset();
     ui.setPauseVisible(false);
     ui.closeCatPicker();
     ui.updateRegisterPanel(null, net.mySlot);
@@ -331,6 +337,53 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  const puddingUi = new PuddingUiController({
+    getMakerName: () => {
+      const catName = getCatById(selectedCatId).name;
+      return net.isMultiplayer() ? `${net.mySlot}P・${catName}` : catName;
+    },
+    onSound: (key) => {
+      sound.unlock();
+      sound.play(key);
+    },
+    onCompleted: (result) => {
+      if (net.role === 'guest') {
+        net.sendGuestPuddingMade(result.recipe.id, result.recipe.name, result.stock.makerName);
+      } else {
+        engine.registerMadePudding(1, result.recipe.id, result.recipe.name, result.stock.makerName);
+      }
+    },
+  });
+
+  const tryOpenPuddingIfAtOvenStove = (): boolean => {
+    if (
+      currentScreen !== 'play' ||
+      activePlayMode !== 'hangout' ||
+      puddingUi.isOpen() ||
+      babanukiUi.isOverlayOpen()
+    ) {
+      return false;
+    }
+    const hint =
+      net.role === 'guest'
+        ? latestGuestNetState?.players.find((p) => p.slot === net.mySlot)?.activeHint ?? null
+        : engine.activeHint;
+    if (
+      hint?.target.kind === 'station' &&
+      (hint.target.stationId === 'stove_5' || hint.target.stationId === 'oven')
+    ) {
+      pendingOpenPuddingOnArrive = false;
+      touchControls.resetJoystick();
+      engine.clearKeys();
+      guestKeysHeld.clear();
+      guestAnalogX = 0;
+      guestAnalogY = 0;
+      puddingUi.open('make');
+      return true;
+    }
+    return false;
+  };
+
   // ---- PeerJS Multiplayer Manager ----
   const net = new MultiplayerManager({
     onStatus: (text, isError) => {
@@ -382,6 +435,8 @@ async function bootstrap(): Promise<void> {
       ui.updateMenuBoard(menu, difficulty, activeSeasonalEvent);
       ui.setPlayModeUi('shift', 'guest');
       babanukiUi.reset();
+      pendingOpenPuddingOnArrive = false;
+      puddingUi.reset();
       renderer3D.resetForNewShift();
       currentScreen = 'play';
       ui.showScreen('play');
@@ -410,6 +465,8 @@ async function bootstrap(): Promise<void> {
       ui.updateMakanaiUi(false, 'guest', 0);
       ui.setPlayModeUi('hangout', 'guest');
       babanukiUi.reset();
+      pendingOpenPuddingOnArrive = false;
+      puddingUi.reset();
       renderer3D.resetForNewShift();
       currentScreen = 'play';
       ui.showScreen('play');
@@ -457,6 +514,8 @@ async function bootstrap(): Promise<void> {
       sound.stopBgm(0.6);
       sound.stopHangoutAmbient(1.0);
       touchControls.resetJoystick();
+      pendingOpenPuddingOnArrive = false;
+      puddingUi.reset();
       ui.updateRegisterPanel(null, net.mySlot);
       currentScreen = 'lobby';
       ui.showScreen('lobby');
@@ -500,6 +559,9 @@ async function bootstrap(): Promise<void> {
     onGuestFridgePick: (slot, pick) => {
       engine.resolveFridgeRightPick(slot, pick);
     },
+    onGuestPuddingMade: (slot, recipeId, name, makerName) => {
+      engine.registerMadePudding(slot, recipeId, name, makerName);
+    },
     onGuestDisconnected: (slot) => {
       if (currentScreen === 'play' && !engine.finished) {
         engine.removeGuestPlayer(slot);
@@ -512,6 +574,8 @@ async function bootstrap(): Promise<void> {
       sound.stopBgm(0.6);
       sound.stopHangoutAmbient(1.0);
       touchControls.resetJoystick();
+      pendingOpenPuddingOnArrive = false;
+      puddingUi.reset();
       ui.updateRegisterPanel(null, net.mySlot);
       net.leaveRoom();
       ui.showToast('ホストとの接続が切れました。タイトルへ戻ります');
@@ -523,11 +587,14 @@ async function bootstrap(): Promise<void> {
   // ---- Touch Controls + 1-Tap Landscape / Virtual 90° Mode ----
   const touchControls = new TouchControls({
     onMove: (x, y) => {
-      if (currentScreen !== 'play') {
+      if (currentScreen !== 'play' || puddingUi.isOpen()) {
         engine.setAnalogInput(0, 0);
         guestAnalogX = 0;
         guestAnalogY = 0;
         return;
+      }
+      if (Math.abs(x) > 0.15 || Math.abs(y) > 0.15) {
+        pendingOpenPuddingOnArrive = false;
       }
       if (net.role === 'guest') {
         guestAnalogX = x;
@@ -539,8 +606,9 @@ async function bootstrap(): Promise<void> {
       }
     },
     onAction: () => {
-      if (currentScreen !== 'play') return;
+      if (currentScreen !== 'play' || puddingUi.isOpen()) return;
       sound.unlock();
+      if (tryOpenPuddingIfAtOvenStove()) return;
       if (net.role === 'guest') {
         net.sendGuestAction();
       } else if (!engine.paused && !engine.finished) {
@@ -760,6 +828,8 @@ async function bootstrap(): Promise<void> {
     ui.updateMakanaiUi(false, net.role, 0);
     ui.setPlayModeUi('hangout', net.role);
     babanukiUi.reset();
+    pendingOpenPuddingOnArrive = false;
+    puddingUi.reset();
 
     engine.setEnvironment(localEnvironment);
     renderer3D.setEnvironment(localEnvironment);
@@ -836,6 +906,8 @@ async function bootstrap(): Promise<void> {
     sound.stopHangoutAmbient(1.0);
     sound.stopBgm(0.6);
     babanukiUi.reset();
+    pendingOpenPuddingOnArrive = false;
+    puddingUi.reset();
     currentMenu = generateDailyMenu();
     activeSeasonalEvent = localSeasonalEvent;
     ui.updateMenuBoard(currentMenu, selectedDifficulty, activeSeasonalEvent);
@@ -919,6 +991,8 @@ async function bootstrap(): Promise<void> {
     ui.updateMakanaiUi(false, net.role, 0);
     ui.setPlayModeUi('shift', net.role);
     babanukiUi.reset();
+    pendingOpenPuddingOnArrive = false;
+    puddingUi.reset();
     activeSeasonalEvent = localSeasonalEvent;
     ui.updateMenuBoard(currentMenu, selectedDifficulty, activeSeasonalEvent);
     engine.setEnvironment(localEnvironment);
@@ -996,6 +1070,8 @@ async function bootstrap(): Promise<void> {
     ui.updateMakanaiUi(false, 'solo', 0);
     ui.setPlayModeUi('shift', 'solo');
     babanukiUi.reset();
+    pendingOpenPuddingOnArrive = false;
+    puddingUi.reset();
     currentWeatherEnv = localEnvironment;
     ui.updateWeatherBadges(localEnvironment);
     net.leaveRoom();
@@ -1172,8 +1248,8 @@ async function bootstrap(): Promise<void> {
     closeLocalRegister();
   });
 
-  // ---- Rightmost Fridge 2-Choice Picker (Seasonal Event vs Cake when both ordered!) ----
-  const pickRightFridge = (pick: 'event' | 'cake' | 'cancel') => {
+  // ---- Rightmost Fridge Choice Picker (Seasonal Event / Cake / Homemade Pudding!) ----
+  const pickRightFridge = (pick: 'event' | 'cake' | 'pudding' | 'cancel') => {
     sound.unlock();
     if (net.role === 'guest') {
       net.sendGuestFridgePick(pick);
@@ -1191,6 +1267,10 @@ async function bootstrap(): Promise<void> {
   document.getElementById('btn-fridge-pick-cake')?.addEventListener('click', (e) => {
     e.stopPropagation();
     pickRightFridge('cake');
+  });
+  document.getElementById('btn-fridge-pick-pudding')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pickRightFridge('pudding');
   });
   document.getElementById('btn-fridge-pick-close')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1215,6 +1295,14 @@ async function bootstrap(): Promise<void> {
       return;
     }
     if (currentScreen !== 'play') return;
+
+    if (puddingUi.isOpen()) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        puddingUi.close();
+      }
+      return;
+    }
 
     if (babanukiUi.isOverlayOpen() && e.code === 'Escape') {
       e.preventDefault();
@@ -1283,9 +1371,11 @@ async function bootstrap(): Promise<void> {
     if (net.role === 'guest') {
       if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
         sound.unlock();
+        if (tryOpenPuddingIfAtOvenStove()) return;
         net.sendGuestAction();
         return;
       }
+      pendingOpenPuddingOnArrive = false;
       guestKeysHeld.add(e.code);
       return;
     }
@@ -1293,9 +1383,11 @@ async function bootstrap(): Promise<void> {
     if (engine.paused || engine.finished) return;
     if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
       sound.unlock();
+      if (tryOpenPuddingIfAtOvenStove()) return;
       engine.triggerKeyboardInteract();
       return;
     }
+    pendingOpenPuddingOnArrive = false;
     engine.setKeyState(e.code, true);
   });
 
@@ -1314,13 +1406,34 @@ async function bootstrap(): Promise<void> {
 
   // Three.js Raycaster pointer click / tap movement & smart interact
   canvas.addEventListener('pointerdown', (e) => {
-    if (currentScreen !== 'play') return;
+    if (currentScreen !== 'play' || puddingUi.isOpen()) return;
     if (net.role !== 'guest' && (engine.paused || engine.finished)) return;
     e.preventDefault();
     sound.unlock();
     document.getElementById('menu-popover')?.classList.add('hidden');
     const world = renderer3D.screenToWorld(e.clientX, e.clientY);
     if (!world) return;
+
+    // In Hangout Mode, clicking stove_5 or oven opens the Pudding Mini-Game locally once in range
+    if (activePlayMode === 'hangout' && !babanukiUi.isOverlayOpen()) {
+      const clickedPuddingStation = STATIONS.some(
+        (st) =>
+          (st.type === 'stove' || st.type === 'oven') &&
+          world.x >= st.x - 0.25 &&
+          world.x <= st.x + st.w + 0.25 &&
+          world.y >= st.y - 0.25 &&
+          world.y <= st.y + st.h + 0.25
+      );
+      if (clickedPuddingStation) {
+        if (tryOpenPuddingIfAtOvenStove()) return;
+        pendingOpenPuddingOnArrive = true;
+      } else {
+        pendingOpenPuddingOnArrive = false;
+      }
+    } else {
+      pendingOpenPuddingOnArrive = false;
+    }
+
     if (net.role === 'guest') {
       net.sendGuestClick(world.x, world.y);
     } else {
@@ -1441,6 +1554,10 @@ async function bootstrap(): Promise<void> {
       animTime: nc.animTime,
       bubbleText: nc.bubbleText,
       bubbleTimer: nc.bubbleText ? 1 : 0,
+      carryKind: nc.carryKind ?? 'none',
+      hadAnyDistraction: false,
+      selfCleanupSinkId: null,
+      selfCleanupWaitTimer: 0,
       isLocalResident: nc.isLocalResident,
       registerLineId: nc.registerLineId,
       registerArrivedAt: 0,
@@ -1457,6 +1574,7 @@ async function bootstrap(): Promise<void> {
     metrics.mealsServed = st.mealsServed;
     metrics.checkoutsCompleted = st.checkoutsCompleted;
     metrics.totalSalesYen = st.totalSalesYen;
+    metrics.localSelfCleanupsCompleted = st.localSelfCleanupsCompleted ?? 0;
 
     return {
       mode: st.mode ?? 'shift',
@@ -1476,6 +1594,7 @@ async function bootstrap(): Promise<void> {
       activeBroadcast: st.activeBroadcast ?? null,
       activeSeasonalEvent: st.activeSeasonalEvent ?? activeSeasonalEvent,
       fridgeRightPrompt: st.fridgeRightPrompt ?? null,
+      puddingStock: st.puddingStock ?? null,
       hangout: st.hangout ?? null,
       player: localPlayer,
       players,
@@ -1516,21 +1635,30 @@ async function bootstrap(): Promise<void> {
     if (currentScreen !== 'play') return;
 
     try {
+      if (puddingUi.isOpen()) {
+        puddingUi.tick(dt);
+      }
+
       if (net.role === 'guest') {
         // Compute local guest movement vector (keyboard or virtual joystick) & send at ~25Hz
         let gx = 0;
         let gy = 0;
-        if (guestKeysHeld.has('KeyW') || guestKeysHeld.has('ArrowUp')) gy -= 1;
-        if (guestKeysHeld.has('KeyS') || guestKeysHeld.has('ArrowDown')) gy += 1;
-        if (guestKeysHeld.has('KeyA') || guestKeysHeld.has('ArrowLeft')) gx -= 1;
-        if (guestKeysHeld.has('KeyD') || guestKeysHeld.has('ArrowRight')) gx += 1;
-        if (gx === 0 && gy === 0 && (Math.abs(guestAnalogX) > 0.12 || Math.abs(guestAnalogY) > 0.12)) {
-          gx = guestAnalogX;
-          gy = guestAnalogY;
+        if (!puddingUi.isOpen()) {
+          if (guestKeysHeld.has('KeyW') || guestKeysHeld.has('ArrowUp')) gy -= 1;
+          if (guestKeysHeld.has('KeyS') || guestKeysHeld.has('ArrowDown')) gy += 1;
+          if (guestKeysHeld.has('KeyA') || guestKeysHeld.has('ArrowLeft')) gx -= 1;
+          if (guestKeysHeld.has('KeyD') || guestKeysHeld.has('ArrowRight')) gx += 1;
+          if (gx === 0 && gy === 0 && (Math.abs(guestAnalogX) > 0.12 || Math.abs(guestAnalogY) > 0.12)) {
+            gx = guestAnalogX;
+            gy = guestAnalogY;
+          }
         }
         net.sendGuestInput(gx, gy);
 
         if (latestGuestNetState) {
+          if (pendingOpenPuddingOnArrive) {
+            tryOpenPuddingIfAtOvenStove();
+          }
           const guestSnap = buildGuestSnapshot(latestGuestNetState, net.mySlot);
           const projected = renderer3D.render(dt, ts / 1000, guestSnap, net.mySlot, true);
           overlay.render(projected, ts / 1000);
@@ -1561,6 +1689,9 @@ async function bootstrap(): Promise<void> {
         // Solo or Host (authoritative simulation)
         engine.update(dt);
         const snap = engine.getSnapshot(1);
+        if (pendingOpenPuddingOnArrive) {
+          tryOpenPuddingIfAtOvenStove();
+        }
         const projected = renderer3D.render(dt, ts / 1000, snap, 1, false);
         overlay.render(projected, ts / 1000);
 

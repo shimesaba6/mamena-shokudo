@@ -32,6 +32,14 @@ const dressingMat = new THREE.MeshStandardMaterial({
 });
 const kobachiFoodMat = new THREE.MeshStandardMaterial({ color: '#8f5d32', roughness: 0.65 });
 
+// Shared low-poly pudding geometries & materials (zero per-frame allocation!)
+const puddingPlateGeo = new THREE.CylinderGeometry(0.18, 0.14, 0.025, 12);
+const puddingBodyGeo = new THREE.CylinderGeometry(0.088, 0.132, 0.13, 12);
+const puddingCaramelGeo = new THREE.CylinderGeometry(0.091, 0.098, 0.032, 12);
+const puddingPoolGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.008, 12);
+const puddingBodyMat = new THREE.MeshStandardMaterial({ color: '#f5cc58', roughness: 0.34 });
+const puddingCaramelMat = new THREE.MeshStandardMaterial({ color: '#6e300d', roughness: 0.22 });
+
 export function createTeacupMesh(): THREE.Group {
   const g = new THREE.Group();
   const cup = new THREE.Mesh(
@@ -241,6 +249,45 @@ export function createCakeSliceMesh(): THREE.Group {
   berry.scale.set(0.95, 1.18, 0.95);
   berry.position.y = 0.185;
   g.add(base, creamMid, creamTop, berry);
+  return g;
+}
+
+/** 手作りプリン（皿＋台形プリン＋カラメル層の超軽量ローポリメッシュ・ジオメトリ共有） */
+export function createPuddingMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const plate = new THREE.Mesh(puddingPlateGeo, ceramicWhiteMat);
+  plate.position.y = 0.012;
+  plate.castShadow = true;
+
+  const pool = new THREE.Mesh(puddingPoolGeo, puddingCaramelMat);
+  pool.position.y = 0.027;
+
+  const body = new THREE.Mesh(puddingBodyGeo, puddingBodyMat);
+  body.position.y = 0.092;
+  body.castShadow = true;
+
+  const cap = new THREE.Mesh(puddingCaramelGeo, puddingCaramelMat);
+  cap.position.y = 0.155;
+
+  g.add(plate, pool, body, cap);
+  return g;
+}
+
+/** コーヒー＆手作りプリンの食後カフェセットおぼん */
+export function createCafePuddingSetMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const tray = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.035, 0.34), woodTrayMat);
+  tray.position.y = 0.018;
+  tray.castShadow = true;
+  g.add(tray);
+
+  const mug = createCoffeeMugMesh();
+  mug.position.set(-0.14, 0.035, 0);
+  mug.scale.setScalar(0.88);
+  const pud = createPuddingMesh();
+  pud.position.set(0.13, 0.035, 0);
+  pud.scale.setScalar(0.88);
+  g.add(mug, pud);
   return g;
 }
 
@@ -529,6 +576,16 @@ export function buildCarryPropGroup(carry: PlayerCarryItem, menu: DailyMenu): TH
       const cs = createCafeSetMesh();
       cs.scale.setScalar(1.08);
       return cs;
+    }
+    case 'pudding': {
+      const p = createPuddingMesh();
+      p.scale.setScalar(1.38);
+      return p;
+    }
+    case 'cafe_pudding_set': {
+      const cps = createCafePuddingSetMesh();
+      cps.scale.setScalar(1.08);
+      return cps;
     }
     case 'side': {
       if (carry.sideType === 'salad') {

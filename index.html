@@ -402,11 +402,12 @@
               <button id="btn-open-babanuki" class="btn-seat-baba" type="button">🃏 ババ抜きを広げる</button>
               <button id="btn-hangout-standup" class="btn-seat-stand" type="button">🚶 席を立つ</button>
             </div>
-            <!-- 一番右の冷蔵庫：イベントメニューとケーキ同時注文時のみ開く軽量2択ピッカー -->
+            <!-- 一番右の冷蔵庫：季節メニュー／ケーキ／手作りプリン軽量ピッカー -->
             <div id="fridge-right-picker" class="fridge-right-picker hidden" role="dialog" aria-label="右冷蔵庫から取り出す品を選ぶ">
               <span class="frp-label">❄️ どれを取り出す？</span>
               <button id="btn-fridge-pick-event" class="frp-btn frp-btn-event" type="button">🍜 季節メニュー</button>
               <button id="btn-fridge-pick-cake" class="frp-btn frp-btn-cake" type="button">🍰 ケーキ</button>
+              <button id="btn-fridge-pick-pudding" class="frp-btn frp-btn-pudding hidden" type="button">🍮 手作りプリン</button>
               <button id="btn-fridge-pick-close" class="frp-close" type="button" aria-label="閉じる">✕</button>
             </div>
             <div id="hud-action-pill" class="hud-action-pill hidden"></div>
@@ -460,6 +461,189 @@
                 <div class="baba-finish-actions">
                   <button id="btn-babanuki-again" class="btn-primary btn-sm" type="button">🃏 もう1回あそぶ</button>
                   <button id="btn-babanuki-done" class="btn-secondary btn-sm" type="button">🍵 食堂へ戻る</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- くつろぐモード限定：こだわり「プリン作り＆プリン図鑑」オーバーレイ（スマホ横持ち1画面完結） -->
+          <div id="pudding-modal" class="pudding-modal hidden" role="dialog" aria-label="まめなプリンづくり">
+            <div class="pudding-card">
+              <div class="pud-head">
+                <div class="pud-head-title">
+                  <strong>🍮 まめなプリンづくり</strong>
+                </div>
+                <div class="pud-tabs" role="tablist">
+                  <button id="btn-pudding-tab-make" class="pud-tab is-active" type="button" role="tab">🍮 プリンを作る</button>
+                  <button id="btn-pudding-tab-dex" class="pud-tab" type="button" role="tab">📖 プリン図鑑 (0/9)</button>
+                </div>
+                <button id="btn-pudding-close" class="pud-close-btn" type="button">✕ やめる</button>
+              </div>
+
+              <!-- プリン作りビュー -->
+              <div id="pudding-view-make" class="pud-view-make">
+                <div class="pud-step-bar" aria-hidden="true">
+                  <span class="pud-step-dot is-active">1. 配合</span>
+                  <span class="pud-step-dot">2. 混ぜる</span>
+                  <span class="pud-step-dot">3. カラメル</span>
+                  <span class="pud-step-dot">4. オーブン</span>
+                  <span class="pud-step-dot">5. 完成</span>
+                </div>
+
+                <!-- Step 1: 配合設定（ヒント表示なし） -->
+                <div id="pudding-step-eggs" class="pud-step-panel pud-two-col">
+                  <div class="pud-visual-pane">
+                    <div id="pud-egg-bowl-art" class="pud-egg-bowl-art"></div>
+                  </div>
+                  <div class="pud-ctrl-pane">
+                    <div class="pud-param-row">
+                      <span class="pud-param-label">🥚 全卵</span>
+                      <div class="pud-choice-group">
+                        <button class="pud-choice-btn" data-whole-egg="1" type="button">1個</button>
+                        <button class="pud-choice-btn is-selected" data-whole-egg="2" type="button">2個</button>
+                        <button class="pud-choice-btn" data-whole-egg="3" type="button">3個</button>
+                      </div>
+                    </div>
+                    <div class="pud-param-row">
+                      <span class="pud-param-label">🟡 卵黄</span>
+                      <div class="pud-choice-group">
+                        <button class="pud-choice-btn" data-yolk="0" type="button">0個</button>
+                        <button class="pud-choice-btn is-selected" data-yolk="1" type="button">1個</button>
+                        <button class="pud-choice-btn" data-yolk="2" type="button">2個</button>
+                      </div>
+                    </div>
+                    <button id="btn-pud-to-mix" class="btn-primary pud-next-btn" type="button">次へ：混ぜる・濾す ▶</button>
+                  </div>
+                </div>
+
+                <!-- Step 2: 混ぜる＆濾す -->
+                <div id="pudding-step-mix" class="pud-step-panel pud-two-col hidden">
+                  <div class="pud-visual-pane">
+                    <div id="pud-mix-visual" class="pud-mix-visual">
+                      <div class="pud-mix-bowl">
+                        <div class="pud-mix-liquid"></div>
+                        <div class="pud-mix-whisk">🥄</div>
+                        <div class="pud-mix-strainer">🫖</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="pud-ctrl-pane">
+                    <div id="pud-mix-title" class="pud-step-caption">① 卵液をやさしく混ぜよう</div>
+                    <div class="pud-progress-track">
+                      <div id="pud-mix-bar-fill" class="pud-progress-fill" style="width: 0%"></div>
+                    </div>
+                    <button id="btn-pud-mix-action" class="btn-primary pud-action-big" type="button">🥄 混ぜる（タップ／長押し）</button>
+                  </div>
+                </div>
+
+                <!-- Step 3: カラメル焼き（見た目のみ・段階名＆攻略線なし） -->
+                <div id="pudding-step-caramel" class="pud-step-panel pud-two-col hidden">
+                  <div class="pud-visual-pane">
+                    <div class="pud-pan-wrap">
+                      <div class="pud-pan-handle"></div>
+                      <div class="pud-pan-body">
+                        <div id="pud-caramel-liquid" class="pud-caramel-liquid"></div>
+                        <div id="pud-caramel-bubbles" class="pud-caramel-bubbles">
+                          <span class="pcb b1"></span><span class="pcb b2"></span><span class="pcb b3"></span>
+                          <span class="pcb b4"></span><span class="pcb b5"></span><span class="pcb b6"></span>
+                        </div>
+                      </div>
+                      <div id="pud-caramel-steam" class="pud-caramel-steam" aria-hidden="true">
+                        <span class="pcs s1">☁</span><span class="pcs s2">☁</span><span class="pcs s3">☁</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="pud-ctrl-pane">
+                    <div class="pud-step-caption">鍋の色と泡立ちをよく見極めよう</div>
+                    <button id="btn-pud-stop-caramel" class="pud-stop-fire-btn" type="button">🔥 火を止める！</button>
+                  </div>
+                </div>
+
+                <!-- Step 4: 湯煎オーブン設定（ヒント表示なし） -->
+                <div id="pudding-step-oven" class="pud-step-panel pud-two-col hidden">
+                  <div class="pud-visual-pane">
+                    <div class="pud-oven-preview">
+                      <div class="pud-oven-window">
+                        <div class="pud-oven-cups"><span>🍮</span><span>🍮</span><span>🍮</span></div>
+                        <div class="pud-oven-water"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="pud-ctrl-pane">
+                    <div class="pud-param-row">
+                      <span class="pud-param-label">🌡️ 温度</span>
+                      <div class="pud-choice-group">
+                        <button class="pud-choice-btn" data-pud-temp="140" type="button">140℃</button>
+                        <button class="pud-choice-btn is-selected" data-pud-temp="150" type="button">150℃</button>
+                        <button class="pud-choice-btn" data-pud-temp="160" type="button">160℃</button>
+                      </div>
+                    </div>
+                    <div class="pud-param-row">
+                      <span class="pud-param-label">⏱️ 時間</span>
+                      <div class="pud-choice-group">
+                        <button class="pud-choice-btn" data-pud-min="48" type="button">48分</button>
+                        <button class="pud-choice-btn is-selected" data-pud-min="50" type="button">50分</button>
+                        <button class="pud-choice-btn" data-pud-min="52" type="button">52分</button>
+                      </div>
+                    </div>
+                    <button id="btn-pud-start-bake" class="btn-primary pud-next-btn" type="button">🔥 オーブンで焼く！</button>
+                  </div>
+                </div>
+
+                <!-- Step 4b: 湯煎焼き早送り → 冷蔵庫で冷やす -->
+                <div id="pudding-step-baking" class="pud-step-panel pud-two-col hidden">
+                  <div class="pud-visual-pane">
+                    <div id="pud-bake-scene" class="pud-bake-scene">
+                      <div class="pud-oven-window is-heating">
+                        <div class="pud-oven-cups"><span>🍮</span><span>🍮</span><span>🍮</span></div>
+                        <div class="pud-oven-water"></div>
+                        <div class="pud-frost-sparkles" aria-hidden="true">❄️ ✨ ❄️</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="pud-ctrl-pane">
+                    <div id="pud-bake-label" class="pud-step-caption">🔥 湯煎オーブンでじっくり焼き中…</div>
+                    <div id="pud-bake-clock" class="pud-bake-clock">0 / 50 分</div>
+                    <div class="pud-progress-track">
+                      <div id="pud-bake-bar-fill" class="pud-progress-fill is-warm" style="width: 0%"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Step 5: 完成画面（料理長の一言＋レシピメモ） -->
+                <div id="pudding-step-result" class="pud-step-panel pud-result-grid hidden">
+                  <div class="pud-res-left">
+                    <span id="pud-res-new-badge" class="pud-new-badge hidden">✨ NEW! 図鑑登録</span>
+                    <div id="pud-res-art" class="pud-res-art"></div>
+                    <strong id="pud-res-name" class="pud-res-name">-</strong>
+                    <span id="pud-res-memo" class="pud-res-memo">-</span>
+                  </div>
+                  <div class="pud-res-right">
+                    <div class="pud-haru-row">
+                      <canvas id="pud-res-chef-canvas" width="64" height="64"></canvas>
+                      <div class="pud-haru-bubble">
+                        <div class="pud-haru-name">料理長のひとこと</div>
+                        <p id="pud-res-haru">-</p>
+                      </div>
+                    </div>
+                    <div class="pud-stock-note">❄️ 厨房の冷蔵庫③にストックしたよ！</div>
+                    <div class="pud-res-actions">
+                      <button id="btn-pud-again" class="btn-primary btn-sm" type="button">🍮 もう1回作る</button>
+                      <button id="btn-pud-open-dex" class="btn-secondary btn-sm" type="button">📖 図鑑を見る</button>
+                      <button id="btn-pud-done" class="btn-ghost btn-sm" type="button">🍵 食堂へ戻る</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- プリン図鑑ビュー（3×3グリッド＋詳細） -->
+              <div id="pudding-view-dex" class="pud-view-dex hidden">
+                <div id="pudding-dex-grid" class="pud-dex-grid"></div>
+                <div class="pud-dex-detail">
+                  <div id="pud-dex-detail-art" class="pud-dex-detail-art"></div>
+                  <strong id="pud-dex-detail-name" class="pud-dex-detail-name">？？？</strong>
+                  <p id="pud-dex-detail-comment" class="pud-dex-detail-comment"></p>
+                  <span id="pud-dex-detail-memo" class="pud-dex-detail-memo"></span>
                 </div>
               </div>
             </div>
@@ -615,6 +799,10 @@
                   <span>💴 売上</span><strong id="res-sales">¥0</strong>
                 </div>
                 <div class="kpi-compact"><span>✨ スコア</span><strong id="res-score">0点</strong></div>
+              </div>
+
+              <div class="result-local-cleanup-note" id="res-local-cleanup-note">
+                <span>🫧 地元さんのセルフ片付け：</span><strong id="res-local-cleanup">0回</strong>
               </div>
 
               <div class="result-actions" id="result-actions-row">

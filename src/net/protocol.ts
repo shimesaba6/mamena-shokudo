@@ -1,5 +1,6 @@
 import type { SoundEffectKey } from '../audio/soundEngine';
 import type { IslandEnvironment } from '../data/islandWeather';
+import type { PuddingRecipeId, PuddingStockInfo } from '../engine/puddingEngine';
 import type {
   ActiveBroadcastState,
   ActiveRegisterSession,
@@ -8,6 +9,7 @@ import type {
   CatEmoteKind,
   ChefOrder,
   ChefState,
+  CustomerCarryKind,
   CustomerState,
   DailyMenu,
   DifficultyKey,
@@ -81,6 +83,7 @@ export interface NetCustomerState {
   animTime: number;
   bubbleText: string | null;
   isWalking: boolean;
+  carryKind: CustomerCarryKind;
   isLocalResident: boolean;
   registerLineId: number;
   cafeOrder?: CafeOrderState | null;
@@ -110,6 +113,7 @@ export interface NetWorldSnapshot {
   mealsServed: number;
   checkoutsCompleted: number;
   totalSalesYen: number;
+  localSelfCleanupsCompleted: number;
   playerRegisterMode: boolean;
   registerSession: ActiveRegisterSession | null;
   environment: IslandEnvironment;
@@ -118,6 +122,7 @@ export interface NetWorldSnapshot {
   activeBroadcast: ActiveBroadcastState | null;
   activeSeasonalEvent?: SeasonalEventMenu | null;
   fridgeRightPrompt?: FridgeRightPrompt | null;
+  puddingStock?: PuddingStockInfo | null;
   hangout?: HangoutRuntimeState | null;
   resultData?: EvaluationResult | null;
   players: NetPlayerState[];
@@ -158,6 +163,7 @@ export type GuestToHostMsg =
   | { type: 'guest_babanuki_draw'; cardIndex: number }
   | { type: 'guest_babanuki_leave' }
   | { type: 'guest_stand_up' }
-  | { type: 'guest_fridge_pick'; pick: 'event' | 'cake' | 'cancel' }
+  | { type: 'guest_fridge_pick'; pick: 'event' | 'cake' | 'pudding' | 'cancel' }
+  | { type: 'guest_pudding_made'; recipeId: PuddingRecipeId; name: string; makerName: string }
   | { type: 'guest_ping' }
   | { type: 'guest_bye' };

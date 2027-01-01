@@ -46,7 +46,10 @@ export type SoundEffectKey =
   | 'islandChime'
   | 'emoteMeow'
   | 'emotePurr'
-  | 'emoteBow';
+  | 'emoteBow'
+  | 'puddingMix'
+  | 'puddingCaramel'
+  | 'puddingOvenDing';
 
 interface AmbientPlaybackHandle {
   track: HangoutAmbientTrack;
@@ -1097,6 +1100,20 @@ export class SoundEngine {
         // Polite cheerful "ぺこり♪" two-step note
         this.playTone(523.25, 0.12, 'triangle', 0.085, 0.01, 466.16);
         window.setTimeout(() => this.playTone(659.25, 0.18, 'sine', 0.08, 0.01, 783.99), 110);
+        break;
+      case 'puddingMix':
+        // Light rhythmic whisk/strain swirl
+        this.playNoiseBurst(0.085, 950, 2200, 0.042);
+        this.playTone(460 + Math.random() * 80, 0.075, 'sine', 0.032, 0.008, 560);
+        break;
+      case 'puddingCaramel':
+        // Gentle warm caramel simmering sizzle
+        this.playNoiseBurst(0.14, 1500, 3800, 0.035);
+        break;
+      case 'puddingOvenDing':
+        // Crisp nostalgic oven bell ("チン♪")
+        this.playTone(1760, 0.45, 'sine', 0.095, 0.003);
+        this.playTone(3520, 0.28, 'sine', 0.04, 0.003);
         break;
     }
   }

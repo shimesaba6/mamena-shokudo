@@ -1,3 +1,5 @@
+import type { PuddingRecipeId, PuddingStockInfo } from '../engine/puddingEngine';
+
 export type DifficultyKey = 'easy' | 'normal' | 'hard';
 
 export type GameMode = 'shift' | 'hangout';
@@ -30,14 +32,18 @@ export interface SeasonalEventMenu {
 export interface CafeOrderState {
   needsCoffee: boolean;
   needsCake: boolean;
+  needsPudding?: boolean;
   coffeeServed: boolean;
   cakeServed: boolean;
+  puddingServed?: boolean;
   bonusYen: number;
 }
 
 export interface FridgeRightPrompt {
   slot: PlayerSlot;
-  eventMenu: SeasonalEventMenu;
+  eventMenu: SeasonalEventMenu | null;
+  hasCake: boolean;
+  puddingStock: PuddingStockInfo | null;
 }
 
 export interface LunchSet {
@@ -161,6 +167,8 @@ export type PlayerCarryItem =
   | { kind: 'coffee' }
   | { kind: 'cake' }
   | { kind: 'cafe_set' }
+  | { kind: 'pudding'; recipeId: PuddingRecipeId; name: string }
+  | { kind: 'cafe_pudding_set'; recipeId: PuddingRecipeId; name: string }
   | { kind: 'dirty_dishes'; tableId: number; dirtySince: number }
   | { kind: 'clean_dishes'; tableId: number; dirtySince: number };
 
@@ -170,6 +178,8 @@ export interface OrderMemo {
   takenAt: number;
   readyToOrderAt: number;
 }
+
+export type CustomerCarryKind = 'none' | 'dirty_dishes' | 'clean_dishes';
 
 export type CustomerState =
   | 'entering'
@@ -183,6 +193,9 @@ export type CustomerState =
   | 'eating'
   | 'waiting_cafe'
   | 'cafe_enjoying'
+  | 'self_to_sink'
+  | 'self_washing'
+  | 'self_to_cupboard'
   | 'walking_to_register'
   | 'waiting_register'
   | 'register_sleeping'
@@ -209,6 +222,11 @@ export interface CustomerEntity {
   animTime: number;
   bubbleText: string | null;
   bubbleTimer: number;
+  // Local customer self-cleanup state (Host-authoritative; carryKind synced to Guests!)
+  carryKind: CustomerCarryKind;
+  hadAnyDistraction: boolean;
+  selfCleanupSinkId: 'sink_west_1' | 'sink_west_2' | null;
+  selfCleanupWaitTimer: number;
   // 3-player manual register checkout profile (Host-authoritative)
   isLocalResident: boolean;
   registerLineId: number;
@@ -334,7 +352,9 @@ export interface HangoutTableTea {
   seatIndex: number;
   x: number;
   y: number;
-  kind?: 'tea' | 'coffee';
+  kind?: 'tea' | 'coffee' | 'pudding';
+  puddingRecipeId?: PuddingRecipeId;
+  puddingName?: string;
 }
 
 export interface HangoutMikanPeel {
@@ -478,6 +498,8 @@ export interface TableRuntime {
   eventDishColor?: string;
   hasCafeCoffee?: boolean;
   hasCafeCake?: boolean;
+  hasCafePudding?: boolean;
+  cafePuddingRecipeId?: PuddingRecipeId;
 }
 
 export interface FloatingEffect {
@@ -505,6 +527,7 @@ export interface GameMetrics {
   wakeCount: number;
   cleanupTimes: number[];
   cleanupCyclesCompleted: number;
+  localSelfCleanupsCompleted: number;
   totalGuestsArrived: number;
   mealsServed: number;
   checkoutsCompleted: number;

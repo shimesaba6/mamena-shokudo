@@ -1,5 +1,6 @@
 import Peer, { type DataConnection } from 'peerjs';
 import { DEFAULT_PLAYER_CAT_ID, isPlayableCatId } from '../data/cats';
+import type { PuddingRecipeId } from '../engine/puddingEngine';
 import type {
   CatEmoteKind,
   DailyMenu,
@@ -55,7 +56,8 @@ export interface MultiplayerCallbacks {
   onGuestBabanukiDraw: (slot: PlayerSlot, cardIndex: number) => void;
   onGuestBabanukiLeave: (slot: PlayerSlot) => void;
   onGuestStandUp: (slot: PlayerSlot) => void;
-  onGuestFridgePick: (slot: PlayerSlot, pick: 'event' | 'cake' | 'cancel') => void;
+  onGuestFridgePick: (slot: PlayerSlot, pick: 'event' | 'cake' | 'pudding' | 'cancel') => void;
+  onGuestPuddingMade: (slot: PlayerSlot, recipeId: PuddingRecipeId, name: string, makerName: string) => void;
   onGuestDisconnected: (slot: PlayerSlot) => void;
   onHostDisconnected: () => void;
 }
@@ -276,6 +278,8 @@ export class MultiplayerManager {
             this.cb.onGuestStandUp(assigned!);
           } else if (msg.type === 'guest_fridge_pick') {
             this.cb.onGuestFridgePick(assigned!, msg.pick);
+          } else if (msg.type === 'guest_pudding_made') {
+            this.cb.onGuestPuddingMade(assigned!, msg.recipeId, msg.name, msg.makerName);
           } else if (msg.type === 'guest_set_cat') {
             if (isPlayableCatId(msg.catId)) {
               this.slotCatIds[assigned!] = msg.catId;
@@ -637,9 +641,14 @@ export class MultiplayerManager {
     this.sendToConn(this.hostConn, { type: 'guest_stand_up' });
   }
 
-  public sendGuestFridgePick(pick: 'event' | 'cake' | 'cancel'): void {
+  public sendGuestFridgePick(pick: 'event' | 'cake' | 'pudding' | 'cancel'): void {
     if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
     this.sendToConn(this.hostConn, { type: 'guest_fridge_pick', pick });
+  }
+
+  public sendGuestPuddingMade(recipeId: PuddingRecipeId, name: string, makerName: string): void {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.sendToConn(this.hostConn, { type: 'guest_pudding_made', recipeId, name, makerName });
   }
 
   public leaveRoom(): void {

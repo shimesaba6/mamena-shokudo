@@ -32,6 +32,7 @@ export function createEmptyMetrics(): GameMetrics {
     wakeCount: 0,
     cleanupTimes: [],
     cleanupCyclesCompleted: 0,
+    localSelfCleanupsCompleted: 0,
     totalGuestsArrived: 0,
     mealsServed: 0,
     checkoutsCompleted: 0,

@@ -994,18 +994,31 @@ export class UIController {
           const key = `cafe-${cust.tableId}`;
           seenKeys.add(key);
           const badge = TABLES.find((t) => t.id === cust.tableId)?.badge ?? String(cust.tableId);
+          const sweetText = ord.needsPudding
+            ? ord.puddingServed
+              ? '🍮✓'
+              : '🍮'
+            : ord.needsCake
+              ? ord.cakeServed
+                ? '🍰✓'
+                : '🍰'
+              : '';
+          const hasSweet = Boolean(ord.needsPudding || ord.needsCake);
+          const sweetDone = Boolean(
+            (ord.needsPudding && ord.puddingServed) || (ord.needsCake && ord.cakeServed)
+          );
           models.push({
             key,
             cardClass: 'order-ticket ticket-cafe',
             badge,
             choice: 'CAFE',
-            choiceText: '☕',
-            tagText: '食後カフェ',
+            choiceText: ord.needsPudding ? '🍮' : '☕',
+            tagText: ord.needsPudding ? '手作りプリン' : '食後カフェ',
             tagClass: 'ot-tag cafe',
             sideText: ord.coffeeServed ? '☕✓' : '☕',
             sideClass: ord.coffeeServed ? 'ot-ic ok' : 'ot-ic warn',
-            soupText: ord.needsCake ? (ord.cakeServed ? '🍰✓' : '🍰') : '',
-            soupClass: ord.needsCake ? (ord.cakeServed ? 'ot-ic ok' : 'ot-ic warn') : 'ot-ic hidden',
+            soupText: sweetText,
+            soupClass: hasSweet ? (sweetDone ? 'ot-ic ok' : 'ot-ic warn') : 'ot-ic hidden',
             mainText: '',
             mainClass: 'ot-ic hidden',
             showCookBar: false,
@@ -1187,7 +1200,7 @@ export class UIController {
     this.ticketDomMap.clear();
   }
 
-  /** 一番右の冷蔵庫（イベントメニュー＆ケーキ同時注文時のみ表示する軽量2択ピッカー） */
+  /** 一番右の冷蔵庫（季節メニュー／ケーキ／手作りプリンから選ぶ軽量ピッカー） */
   public updateFridgeRightPicker(
     prompt: FridgeRightPrompt | null,
     localSlot: PlayerSlot
@@ -1195,7 +1208,10 @@ export class UIController {
     const el = document.getElementById('fridge-right-picker');
     if (!el) return;
     const isMine = Boolean(prompt && prompt.slot === localSlot);
-    const key = isMine && prompt ? `${prompt.slot}|${prompt.eventMenu.id}` : '';
+    const key =
+      isMine && prompt
+        ? `${prompt.slot}|${prompt.eventMenu?.id ?? ''}|${prompt.hasCake ? 1 : 0}|${prompt.puddingStock?.recipeId ?? ''}`
+        : '';
     if (key === this.lastFridgePromptKey) return;
     this.lastFridgePromptKey = key;
 
@@ -1203,7 +1219,21 @@ export class UIController {
     if (isMine && prompt) {
       const evBtn = document.getElementById('btn-fridge-pick-event');
       if (evBtn) {
-        evBtn.textContent = `${prompt.eventMenu.icon} ${prompt.eventMenu.shortName}`;
+        evBtn.classList.toggle('hidden', !prompt.eventMenu);
+        if (prompt.eventMenu) {
+          evBtn.textContent = `${prompt.eventMenu.icon} ${prompt.eventMenu.shortName}`;
+        }
+      }
+      const cakeBtn = document.getElementById('btn-fridge-pick-cake');
+      if (cakeBtn) {
+        cakeBtn.classList.toggle('hidden', !prompt.hasCake);
+      }
+      const pudBtn = document.getElementById('btn-fridge-pick-pudding');
+      if (pudBtn) {
+        pudBtn.classList.toggle('hidden', !prompt.puddingStock);
+        if (prompt.puddingStock) {
+          pudBtn.textContent = '🍮 手作りプリン';
+        }
       }
     }
   }
@@ -1371,6 +1401,11 @@ export class UIController {
     setText('res-served', `${result.metrics.mealsServed}食`);
     setText('res-checkout', `${result.metrics.checkoutsCompleted}組`);
     setText('res-score', `${result.totalScore}点`);
+    const localSelfCount = result.metrics.localSelfCleanupsCompleted ?? 0;
+    setText('res-local-cleanup', `${localSelfCount}回`);
+    document
+      .getElementById('res-local-cleanup-note')
+      ?.classList.toggle('is-warm', localSelfCount > 0);
 
     // Always display today's sales in both Solo & Multiplayer!
     const salesChip = document.getElementById('res-sales-chip');
@@ -1530,6 +1565,10 @@ function formatCarry(carry: PlayerCarryItem): { icon: string; label: string } {
       return { icon: '🍰', label: '手作りケーキ' };
     case 'cafe_set':
       return { icon: '☕🍰', label: 'コーヒー＆ケーキセット' };
+    case 'pudding':
+      return { icon: '🍮', label: carry.name };
+    case 'cafe_pudding_set':
+      return { icon: '☕🍮', label: 'コーヒー＆手作りプリン' };
     case 'dirty_dishes':
       return { icon: '🍽️', label: '食べ終わった食器（洗い場へ）' };
     case 'clean_dishes':

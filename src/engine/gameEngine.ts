@@ -83,8 +83,35 @@ import type {
 import { BabanukiEngine } from './babanukiEngine';
 import { createEmptyMetrics, evaluateShift } from './evaluator';
 import { findBestPathToAny, findPath, isWalkableTile } from './pathfinding';
+import {
+  getPuddingRecipeById,
+  loadPuddingStock,
+  savePuddingStock,
+  type PuddingRecipeId,
+  type PuddingStockInfo,
+} from './puddingEngine';
 
 export const MAKANAI_DURATION_SECONDS = 9.5;
+
+const LOCAL_SELF_CLEANUP_BASE_CHANCE = 0.35;
+const LOCAL_SELF_CLEANUP_HAPPY_CHANCE = 0.48;
+const LOCAL_SELF_CLEANUP_MAX_CONCURRENT = 2;
+const LOCAL_SELF_WASH_DURATION_SEC = 2.5;
+const LOCAL_SELF_CLEANUP_FAILSAFE_SEC = 4.0;
+const WEST_SINK_IDS: readonly ('sink_west_1' | 'sink_west_2')[] = ['sink_west_1', 'sink_west_2'];
+
+const LOCAL_SELF_START_LINES = [
+  '自分の分は洗っとくけぇね〜🫧',
+  '食器棚に返しとくよー♪',
+  'いつものように洗って帰るけぇね！',
+  'ごちそうさん、お皿洗っとくよ〜',
+];
+
+const LOCAL_SELF_WASH_LINES = [
+  'キュッキュッ♪',
+  'じゃぶじゃぶ洗っとくけぇね🫧',
+  'いつもの洗い場じゃね〜♪',
+];
 
 const HANGOUT_CHEF_CHAT_LINES = [
   '今日も大崎下島の風が気持ちいいにゃ〜',
@@ -122,6 +149,7 @@ export interface GameSnapshot {
   activeBroadcast: ActiveBroadcastState | null;
   activeSeasonalEvent: SeasonalEventMenu | null;
   fridgeRightPrompt: FridgeRightPrompt | null;
+  puddingStock: PuddingStockInfo | null;
   hangout: HangoutRuntimeState | null;
   player: PlayerEntity; // Active local viewer's player (defaults to 1P on host/solo)
   players: PlayerEntity[]; // All 1..4 players in session
@@ -167,6 +195,7 @@ export class GameEngine {
   public activeBroadcast: ActiveBroadcastState | null = null;
   public activeSeasonalEvent: SeasonalEventMenu | null = null;
   public fridgeRightPrompt: FridgeRightPrompt | null = null;
+  public puddingStock: PuddingStockInfo | null = loadPuddingStock();
   public lastResult: EvaluationResult | null = null;
 
   private eventOrdersSpawnedThisShift = 0;
@@ -721,6 +750,9 @@ export class GameEngine {
     for (const c of this.customers) {
       if (c.state !== 'leaving') {
         c.state = 'leaving';
+        c.carryKind = 'none';
+        c.selfCleanupSinkId = null;
+        c.selfCleanupWaitTimer = 0;
         c.registerQueueSlot = -1;
         c.bubbleText = 'ごちそうさまにゃ〜！';
         c.bubbleTimer = 2.6;
@@ -818,6 +850,27 @@ export class GameEngine {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   }
 
+  public registerMadePudding(
+    _slot: PlayerSlot,
+    recipeId: PuddingRecipeId,
+    name: string,
+    makerName: string
+  ): void {
+    const def = getPuddingRecipeById(recipeId);
+    this.puddingStock = {
+      recipeId: def.id,
+      name: name || def.name,
+      makerName: makerName || '島ねこ',
+      caramelColor: def.caramelColor,
+      bodyColor: def.bodyColor,
+    };
+    savePuddingStock(this.puddingStock);
+    this.chef.bubbleText = def.hangoutChefBubble;
+    this.chef.bubbleTimer = 4.5;
+    this.emitSound('osusowakeChime');
+    this.emitToast(`🍮 ${this.puddingStock.makerName} が『${this.puddingStock.name}』を作って冷蔵庫③にストックしたにゃ！`);
+  }
+
   public getSnapshot(viewerSlot: PlayerSlot = 1): GameSnapshot {
     const remainingSec = Math.max(0, SHIFT_DURATION_SECONDS - this.elapsedSec);
     const viewer = this.getPlayerBySlot(viewerSlot) ?? this.players[0];
@@ -852,6 +905,7 @@ export class GameEngine {
       activeBroadcast: this.activeBroadcast,
       activeSeasonalEvent: this.activeSeasonalEvent,
       fridgeRightPrompt: this.fridgeRightPrompt,
+      puddingStock: this.puddingStock,
       hangout:
         this.mode === 'hangout'
           ? {
@@ -929,6 +983,7 @@ export class GameEngine {
       mealsServed: this.metrics.mealsServed,
       checkoutsCompleted: this.metrics.checkoutsCompleted,
       totalSalesYen: this.metrics.totalSalesYen,
+      localSelfCleanupsCompleted: this.metrics.localSelfCleanupsCompleted,
       playerRegisterMode: this.isPlayerRegisterActive(),
       registerSession: this.activeRegisterSession,
       environment: this.environment,
@@ -955,6 +1010,7 @@ export class GameEngine {
         : null,
       activeSeasonalEvent: this.activeSeasonalEvent,
       fridgeRightPrompt: this.fridgeRightPrompt,
+      puddingStock: this.puddingStock,
       hangout:
         this.mode === 'hangout'
           ? {
@@ -1023,6 +1079,7 @@ export class GameEngine {
         animTime: Number(c.animTime.toFixed(2)),
         bubbleText: c.bubbleText,
         isWalking: c.path.length > 0,
+        carryKind: c.carryKind,
         isLocalResident: c.isLocalResident,
         registerLineId: c.registerLineId,
         cafeOrder: c.cafeOrder,
@@ -1486,6 +1543,10 @@ export class GameEngine {
       animTime: Math.random() * 6,
       bubbleText: 'こんにちはにゃ♪',
       bubbleTimer: 2.2,
+      carryKind: 'none',
+      hadAnyDistraction: false,
+      selfCleanupSinkId: null,
+      selfCleanupWaitTimer: 0,
       isLocalResident: regProfile.isLocal,
       registerLineId: regProfile.id,
       registerArrivedAt: 0,
@@ -1656,6 +1717,14 @@ export class GameEngine {
         p.carry = { kind: 'cafe_set' };
         this.emitSound('get');
         this.spawnEffect(p.x + 0.5, p.y, '☕🍰 カフェセット完成!', '#7a4822');
+      } else if (p.carry.kind === 'pudding') {
+        p.carry = {
+          kind: 'cafe_pudding_set',
+          recipeId: p.carry.recipeId,
+          name: p.carry.name,
+        };
+        this.emitSound('get');
+        this.spawnEffect(p.x + 0.5, p.y, '☕🍮 プリンセット完成!', '#7a4822');
       } else {
         p.carry = { kind: 'coffee' };
         this.emitSound('get');
@@ -1769,7 +1838,7 @@ export class GameEngine {
           p.carry = { kind: 'empty' };
           this.emitSound('trayPlace');
           this.spawnEffect(st.x + 0.5, st.y + 0.5, '☕ コーヒーを戻したよ', '#7b5b42');
-        } else if (p.carry.kind === 'empty' || p.carry.kind === 'cake') {
+        } else if (p.carry.kind === 'empty' || p.carry.kind === 'cake' || p.carry.kind === 'pudding') {
           this.emitSound('teaPour');
           p.busyAction = {
             kind: 'brewing_coffee',
@@ -1781,7 +1850,7 @@ export class GameEngine {
           };
         } else {
           this.emitSound('errorSoft');
-          this.spawnEffect(p.x + 0.5, p.y - 0.3, 'てぶらかケーキを持ってドリップしてね☕', '#b4654a');
+          this.spawnEffect(p.x + 0.5, p.y - 0.3, 'てぶら・ケーキ・プリンでドリップしてね☕', '#b4654a');
         }
         break;
       }
@@ -2030,16 +2099,48 @@ export class GameEngine {
   }
 
   private interactWithRightFridge(p: PlayerEntity, st: StationDef): void {
-    // Putting event dish or cake back cleanly
-    if (p.carry.kind === 'event_dish' || p.carry.kind === 'cake') {
+    // Putting event dish, cake, or pudding back cleanly
+    if (p.carry.kind === 'event_dish' || p.carry.kind === 'cake' || p.carry.kind === 'pudding') {
       p.carry = { kind: 'empty' };
       this.emitSound('fridgeOpen');
       this.spawnEffect(st.x + 1, st.y, '冷蔵庫へ戻したよ❄️', '#5c8aa6');
       return;
     }
 
-    // Smart combo: holding coffee -> grab cake directly into coffee & cake set!
+    const ev = this.activeSeasonalEvent;
+    const stock = this.puddingStock;
+    const hasEventOrder = this.customers.some(
+      (c) => c.menuChoice === 'EVENT' && c.state === 'waiting_food'
+    );
+    const hasCakeOrder = this.customers.some(
+      (c) => c.state === 'waiting_cafe' && c.cafeOrder?.needsCake && !c.cafeOrder.cakeServed
+    );
+    const hasPuddingOrder = Boolean(
+      stock &&
+        this.customers.some(
+          (c) => c.state === 'waiting_cafe' && c.cafeOrder?.needsPudding && !c.cafeOrder.puddingServed
+        )
+    );
+
+    // Smart combo: holding coffee -> combine directly or open picker if both cake & pudding are ordered!
     if (p.carry.kind === 'coffee') {
+      if (stock && hasPuddingOrder && hasCakeOrder) {
+        this.fridgeRightPrompt = {
+          slot: p.slot,
+          eventMenu: null,
+          hasCake: true,
+          puddingStock: stock,
+        };
+        this.emitSound('fridgeOpen');
+        return;
+      }
+      if (stock && hasPuddingOrder && !hasCakeOrder) {
+        p.carry = { kind: 'cafe_pudding_set', recipeId: stock.recipeId, name: stock.name };
+        this.emitSound('fridgeOpen');
+        this.emitSound('get');
+        this.spawnEffect(st.x + 1, st.y, '☕🍮 コーヒー＆手作りプリン!', '#c47b28');
+        return;
+      }
       p.carry = { kind: 'cafe_set' };
       this.emitSound('fridgeOpen');
       this.emitSound('get');
@@ -2053,18 +2154,26 @@ export class GameEngine {
       return;
     }
 
-    const ev = this.activeSeasonalEvent;
-    const hasEventOrder = this.customers.some(
-      (c) => c.menuChoice === 'EVENT' && c.state === 'waiting_food'
-    );
-    const hasCakeOrder = this.customers.some(
-      (c) => c.state === 'waiting_cafe' && c.cafeOrder?.needsCake && !c.cafeOrder.cakeServed
-    );
+    const activeNeedCount =
+      (ev && hasEventOrder ? 1 : 0) + (hasCakeOrder ? 1 : 0) + (hasPuddingOrder ? 1 : 0);
 
-    // If BOTH an event dish AND a cake are currently ordered -> show crisp 2-button choice popup!
-    if (ev && hasEventOrder && hasCakeOrder) {
-      this.fridgeRightPrompt = { slot: p.slot, eventMenu: ev };
+    // Multiple choices active (or handmade pudding stocked alongside cake/event when idle) -> compact picker!
+    if (activeNeedCount >= 2 || (activeNeedCount === 0 && stock !== null)) {
+      this.fridgeRightPrompt = {
+        slot: p.slot,
+        eventMenu: ev,
+        hasCake: true,
+        puddingStock: stock,
+      };
       this.emitSound('fridgeOpen');
+      return;
+    }
+
+    if (stock && hasPuddingOrder) {
+      p.carry = { kind: 'pudding', recipeId: stock.recipeId, name: stock.name };
+      this.emitSound('fridgeOpen');
+      this.emitSound('get');
+      this.spawnEffect(st.x + 1, st.y, `🍮 ${stock.name}!`, '#c47b28');
       return;
     }
 
@@ -2088,16 +2197,16 @@ export class GameEngine {
     this.spawnEffect(st.x + 1, st.y, '🍰 手作りケーキOK!', '#c45b78');
   }
 
-  public resolveFridgeRightPick(slot: PlayerSlot, pick: 'event' | 'cake' | 'cancel'): void {
+  public resolveFridgeRightPick(slot: PlayerSlot, pick: 'event' | 'cake' | 'pudding' | 'cancel'): void {
     const prompt = this.fridgeRightPrompt;
     if (!prompt || prompt.slot !== slot) return;
     this.fridgeRightPrompt = null;
     if (pick === 'cancel') return;
 
     const p = this.getPlayerBySlot(slot);
-    if (!p || p.carry.kind !== 'empty') return;
+    if (!p || (p.carry.kind !== 'empty' && p.carry.kind !== 'coffee')) return;
 
-    if (pick === 'event') {
+    if (pick === 'event' && prompt.eventMenu && p.carry.kind === 'empty') {
       const ev = prompt.eventMenu;
       p.carry = {
         kind: 'event_dish',
@@ -2108,17 +2217,34 @@ export class GameEngine {
       };
       this.emitSound('get');
       this.spawnEffect(p.x + 0.5, p.y - 0.3, `${ev.icon} ${ev.shortName}OK!`, '#c46b28');
-    } else {
-      p.carry = { kind: 'cake' };
-      this.emitSound('get');
-      this.spawnEffect(p.x + 0.5, p.y - 0.3, '🍰 手作りケーキOK!', '#c45b78');
+    } else if (pick === 'pudding' && prompt.puddingStock) {
+      const st = prompt.puddingStock;
+      if (p.carry.kind === 'coffee') {
+        p.carry = { kind: 'cafe_pudding_set', recipeId: st.recipeId, name: st.name };
+        this.emitSound('get');
+        this.spawnEffect(p.x + 0.5, p.y - 0.3, '☕🍮 コーヒー＆手作りプリン!', '#c47b28');
+      } else {
+        p.carry = { kind: 'pudding', recipeId: st.recipeId, name: st.name };
+        this.emitSound('get');
+        this.spawnEffect(p.x + 0.5, p.y - 0.3, `🍮 ${st.name}OK!`, '#c47b28');
+      }
+    } else if (pick === 'cake') {
+      if (p.carry.kind === 'coffee') {
+        p.carry = { kind: 'cafe_set' };
+        this.emitSound('get');
+        this.spawnEffect(p.x + 0.5, p.y - 0.3, '☕🍰 カフェセットOK!', '#c45b78');
+      } else {
+        p.carry = { kind: 'cake' };
+        this.emitSound('get');
+        this.spawnEffect(p.x + 0.5, p.y - 0.3, '🍰 手作りケーキOK!', '#c45b78');
+      }
     }
   }
 
   private updateFridgeRightPrompt(): void {
     if (!this.fridgeRightPrompt) return;
     const op = this.getPlayerBySlot(this.fridgeRightPrompt.slot);
-    if (!op || op.carry.kind !== 'empty') {
+    if (!op || (op.carry.kind !== 'empty' && op.carry.kind !== 'coffee')) {
       this.fridgeRightPrompt = null;
       return;
     }
@@ -2334,10 +2460,11 @@ export class GameEngine {
       }
     }
 
-    // 4b. Deliver Post-Meal Cafe items (Coffee / Cake / Coffee & Cake Set!)
+    // 4b. Deliver Post-Meal Cafe items (Coffee / Cake / Handmade Pudding / Combo Sets!)
     if (cust && cust.state === 'waiting_cafe' && cust.cafeOrder) {
       const ord = cust.cafeOrder;
       let servedSomething = false;
+      let servedPuddingId: PuddingRecipeId | null = null;
 
       if (p.carry.kind === 'cafe_set') {
         if (!ord.coffeeServed) {
@@ -2351,8 +2478,25 @@ export class GameEngine {
           servedSomething = true;
           p.carry = { kind: 'empty' };
         } else if (servedSomething) {
-          // Customer only wanted coffee -> keep the extra cake safely in hand!
           p.carry = { kind: 'cake' };
+        }
+      } else if (p.carry.kind === 'cafe_pudding_set') {
+        const pRecipeId = p.carry.recipeId;
+        const pName = p.carry.name;
+        if (!ord.coffeeServed) {
+          ord.coffeeServed = true;
+          tblRt.hasCafeCoffee = true;
+          servedSomething = true;
+        }
+        if (ord.needsPudding && !ord.puddingServed) {
+          ord.puddingServed = true;
+          tblRt.hasCafePudding = true;
+          tblRt.cafePuddingRecipeId = pRecipeId;
+          servedPuddingId = pRecipeId;
+          servedSomething = true;
+          p.carry = { kind: 'empty' };
+        } else if (servedSomething) {
+          p.carry = { kind: 'pudding', recipeId: pRecipeId, name: pName };
         }
       } else if (p.carry.kind === 'coffee' && !ord.coffeeServed) {
         ord.coffeeServed = true;
@@ -2364,31 +2508,54 @@ export class GameEngine {
         tblRt.hasCafeCake = true;
         p.carry = { kind: 'empty' };
         servedSomething = true;
+      } else if (p.carry.kind === 'pudding' && ord.needsPudding && !ord.puddingServed) {
+        ord.puddingServed = true;
+        tblRt.hasCafePudding = true;
+        tblRt.cafePuddingRecipeId = p.carry.recipeId;
+        servedPuddingId = p.carry.recipeId;
+        p.carry = { kind: 'empty' };
+        servedSomething = true;
       }
 
       if (servedSomething) {
         cust.idleTimer = 0;
         this.emitSound('get');
-        const allCafeDone = ord.coffeeServed && (!ord.needsCake || ord.cakeServed);
+        const allCafeDone =
+          ord.coffeeServed &&
+          (!ord.needsCake || ord.cakeServed) &&
+          (!ord.needsPudding || Boolean(ord.puddingServed));
         if (allCafeDone) {
           cust.cafeBonusYen = ord.bonusYen;
           cust.state = 'cafe_enjoying';
           cust.stateTimer = 6.0;
-          cust.bubbleText = ord.needsCake
-            ? '☕🍰 食後の幸せタイムにゃ〜♪'
-            : '☕ いい香り〜ほっとするにゃ♪';
-          cust.bubbleTimer = 4.2;
+          const pudId = servedPuddingId ?? tblRt.cafePuddingRecipeId;
+          if (ord.needsPudding && pudId) {
+            cust.bubbleText = getPuddingRecipeById(pudId).customerServeBubble;
+          } else {
+            cust.bubbleText = ord.needsCake
+              ? '☕🍰 食後の幸せタイムにゃ〜♪'
+              : '☕ いい香り〜ほっとするにゃ♪';
+          }
+          cust.bubbleTimer = 4.4;
           this.metrics.mealsServed++;
           this.recordContribution(p.slot, 'mealsServed', 1);
           this.emitSound('serve');
           this.spawnEffect(
             tblDef.x + tblDef.w / 2,
             tblDef.y,
-            ord.needsCake ? '☕🍰 カフェセット提供✨' : '☕ 食後コーヒー提供✨',
+            ord.needsPudding
+              ? '☕🍮 手作りプリン提供✨'
+              : ord.needsCake
+                ? '☕🍰 カフェセット提供✨'
+                : '☕ 食後コーヒー提供✨',
             '#8c5024'
           );
         } else {
-          const remainLabel = !ord.coffeeServed ? '☕ あとコーヒーもお願いにゃ♪' : '🍰 あとケーキもお願いにゃ♪';
+          const remainLabel = !ord.coffeeServed
+            ? '☕ あとコーヒーもお願いにゃ♪'
+            : ord.needsPudding && !ord.puddingServed
+              ? '🍮 あと手作りプリンもお願いにゃ♪'
+              : '🍰 あとケーキもお願いにゃ♪';
           cust.bubbleText = remainLabel;
           cust.bubbleTimer = 999;
           this.spawnEffect(tblDef.x + tblDef.w / 2, tblDef.y, 'あと1品お届けしてね♪', '#8c5024');
@@ -2399,7 +2566,9 @@ export class GameEngine {
       this.emitSound('errorSoft');
       const needHint = !ord.coffeeServed
         ? 'レジ横のコーヒー用具で淹れてきてね☕'
-        : '一番右の冷蔵庫からケーキを取ってね🍰';
+        : ord.needsPudding && !ord.puddingServed
+          ? '一番右の冷蔵庫から手作りプリンを取ってね🍮'
+          : '一番右の冷蔵庫からケーキを取ってね🍰';
       this.spawnEffect(tblDef.x + tblDef.w / 2, tblDef.y, needHint, '#8c5024');
       return;
     }
@@ -2413,6 +2582,8 @@ export class GameEngine {
         tblRt.hasEventDish = false;
         tblRt.hasCafeCoffee = false;
         tblRt.hasCafeCake = false;
+        tblRt.hasCafePudding = false;
+        tblRt.cafePuddingRecipeId = undefined;
         tblRt.servedMenuChoice = null;
         p.carry = { kind: 'dirty_dishes', tableId, dirtySince: tblRt.dirtySince };
         this.recordContribution(p.slot, 'cleanupSteps', 1);
@@ -2995,6 +3166,7 @@ export class GameEngine {
               this.emitSound('catPlay');
             }
             c.hadDistractionThisWait = true;
+            c.hadAnyDistraction = true;
           }
           break;
         }
@@ -3032,29 +3204,39 @@ export class GameEngine {
             const cafeChance = this.cafeOrdersSpawnedThisShift === 0 ? 0.42 : 0.27;
             if (remaining > 28 && !c.cafeOrder && Math.random() < cafeChance) {
               this.cafeOrdersSpawnedThisShift++;
-              const needsCake = Math.random() < 0.56;
+              const wantsPudding = Boolean(this.puddingStock) && Math.random() < 0.42;
+              const needsCake = !wantsPudding && Math.random() < 0.56;
               c.cafeOrder = {
                 needsCoffee: true,
                 needsCake,
+                needsPudding: wantsPudding,
                 coffeeServed: false,
                 cakeServed: false,
-                bonusYen: needsCake ? 450 : 250,
+                puddingServed: false,
+                bonusYen: wantsPudding || needsCake ? 450 : 250,
               };
               c.state = 'waiting_cafe';
               c.idleTimer = 0;
-              c.bubbleText = needsCake
-                ? '☕🍰 コーヒーとケーキも追加で！'
-                : '☕ 食後のコーヒーくださいにゃ';
+              c.bubbleText = wantsPudding
+                ? '☕🍮 コーヒーと手作りプリンもお願いにゃ！'
+                : needsCake
+                  ? '☕🍰 コーヒーとケーキも追加で！'
+                  : '☕ 食後のコーヒーくださいにゃ';
               c.bubbleTimer = 999;
               if (tblRt) {
                 tblRt.hasServedMeal = false;
                 tblRt.hasEventDish = false;
               }
               this.emitSound('catMeow');
-              this.spawnEffect(c.x + 0.5, c.y - 0.3, '☕ 食後カフェ追加注文！', '#7a4822');
+              this.spawnEffect(
+                c.x + 0.5,
+                c.y - 0.3,
+                wantsPudding ? '🍮 手作りプリン追加注文！' : '☕ 食後カフェ追加注文！',
+                '#7a4822'
+              );
               break;
             }
-            this.sendCustomerToRegister(c);
+            this.finishCustomerMealOrStartSelfCleanup(c);
           }
           break;
         }
@@ -3062,7 +3244,150 @@ export class GameEngine {
         case 'cafe_enjoying': {
           c.stateTimer -= dt;
           if (c.stateTimer <= 0) {
-            this.sendCustomerToRegister(c);
+            this.finishCustomerMealOrStartSelfCleanup(c);
+          }
+          break;
+        }
+
+        case 'self_to_sink': {
+          const arrived = stepPath();
+          const sinkId = c.selfCleanupSinkId ?? 'sink_west_1';
+          const sinkDef = STATIONS.find((s) => s.id === sinkId);
+          if (!sinkDef) {
+            this.completeSelfCleanupFailSafe(c);
+            break;
+          }
+
+          if (arrived) {
+            const distToSink = Math.min(
+              ...sinkDef.interactTiles.map((pt) => Math.hypot(c.x - pt.x, c.y - pt.y))
+            );
+            const busyHere = this.isWestSinkBusy(sinkId, c.uid);
+
+            if (busyHere || distToSink > 1.35) {
+              // Try switching to the other west sink if free & unreserved!
+              const otherSinkId: 'sink_west_1' | 'sink_west_2' =
+                sinkId === 'sink_west_1' ? 'sink_west_2' : 'sink_west_1';
+              const otherReserved = this.customers.some(
+                (o) => o.uid !== c.uid && o.selfCleanupSinkId === otherSinkId
+              );
+              if (!otherReserved && !this.isWestSinkBusy(otherSinkId, c.uid)) {
+                const otherDef = STATIONS.find((s) => s.id === otherSinkId);
+                if (otherDef) {
+                  const switchPath = findBestPathToAny(this.map.solid, c, otherDef.interactTiles);
+                  if (switchPath.length > 0) {
+                    c.selfCleanupSinkId = otherSinkId;
+                    c.path = switchPath;
+                    c.selfCleanupWaitTimer = 0;
+                    break;
+                  }
+                }
+              }
+
+              // Wait politely (slightly offset into aisle x=15 if overlapping a washing player at x=14)
+              if (busyHere && Math.round(c.x) === 14 && isWalkableTile(this.map.solid, 15, Math.round(c.y))) {
+                const blockingPlayer = this.players.some(
+                  (pl) => pl.active && Math.hypot(pl.x - c.x, pl.y - c.y) < 0.75
+                );
+                if (blockingPlayer) {
+                  c.x = Math.min(15, c.x + dt * 2.6);
+                }
+              }
+
+              c.selfCleanupWaitTimer += dt;
+              if (!c.bubbleText) {
+                c.bubbleText = '空くのを待っとくけぇね〜';
+                c.bubbleTimer = 1.6;
+              }
+              if (c.selfCleanupWaitTimer >= LOCAL_SELF_CLEANUP_FAILSAFE_SEC) {
+                this.completeSelfCleanupFailSafe(c);
+              }
+              break;
+            }
+
+            // Sink is free -> align neatly to sink edge and begin washing (~2.5s)!
+            const nearestTile = sinkDef.interactTiles.reduce((best, pt) =>
+              Math.hypot(c.x - pt.x, c.y - pt.y) < Math.hypot(c.x - best.x, c.y - best.y) ? pt : best
+            );
+            c.x = nearestTile.x;
+            c.y = nearestTile.y;
+            c.facing = -1;
+            c.state = 'self_washing';
+            c.stateTimer = LOCAL_SELF_WASH_DURATION_SEC;
+            c.selfCleanupWaitTimer = 0;
+            c.bubbleText =
+              LOCAL_SELF_WASH_LINES[Math.floor(Math.random() * LOCAL_SELF_WASH_LINES.length)];
+            c.bubbleTimer = 1.5;
+            this.emitSound('wash');
+          }
+          break;
+        }
+
+        case 'self_washing': {
+          c.facing = -1;
+          c.stateTimer -= dt;
+          if (c.stateTimer <= 1.15 && c.bubbleText !== 'きれいになったよ〜✨') {
+            c.bubbleText = 'きれいになったよ〜✨';
+            c.bubbleTimer = 1.6;
+          }
+          if (Math.random() < dt * 1.4) {
+            this.emitSound('wash');
+          }
+          if (c.stateTimer <= 0) {
+            c.carryKind = 'clean_dishes';
+            c.selfCleanupSinkId = null;
+            c.selfCleanupWaitTimer = 0;
+
+            const cupboard = STATIONS.find((s) => s.id === 'dish_cupboard');
+            if (!cupboard) {
+              this.finishSelfCleanupAtCupboard(c);
+              break;
+            }
+            // Prefer cupboard tile farthest from active players/other cleaners to avoid crowding
+            const rankedTiles = [...cupboard.interactTiles].sort((a, b) => {
+              const scoreTile = (pt: GridPoint) => {
+                let penalty = 0;
+                for (const pl of this.players) {
+                  if (pl.active && Math.hypot(pl.x - pt.x, pl.y - pt.y) < 1.1) penalty += 10;
+                }
+                for (const other of this.customers) {
+                  if (other.uid !== c.uid && other.state === 'self_to_cupboard' && Math.hypot(other.x - pt.x, other.y - pt.y) < 1.1) {
+                    penalty += 6;
+                  }
+                }
+                return penalty + Math.hypot(c.x - pt.x, c.y - pt.y);
+              };
+              return scoreTile(a) - scoreTile(b);
+            });
+            const cupPath = findPath(this.map.solid, c, rankedTiles[0]);
+            if (cupPath.length === 0) {
+              this.finishSelfCleanupAtCupboard(c);
+              break;
+            }
+            c.state = 'self_to_cupboard';
+            c.path = cupPath;
+            c.bubbleText = '食器棚に返しとくね〜✨';
+            c.bubbleTimer = 2.4;
+          }
+          break;
+        }
+
+        case 'self_to_cupboard': {
+          const arrived = stepPath();
+          if (arrived) {
+            const cupboard = STATIONS.find((s) => s.id === 'dish_cupboard');
+            const distToCup = cupboard
+              ? Math.min(...cupboard.interactTiles.map((pt) => Math.hypot(c.x - pt.x, c.y - pt.y)))
+              : 0;
+            if (distToCup > 1.45) {
+              c.selfCleanupWaitTimer += dt;
+              if (c.selfCleanupWaitTimer >= LOCAL_SELF_CLEANUP_FAILSAFE_SEC) {
+                this.finishSelfCleanupAtCupboard(c);
+              }
+              break;
+            }
+            c.facing = -1;
+            this.finishSelfCleanupAtCupboard(c);
           }
           break;
         }
@@ -3171,16 +3496,140 @@ export class GameEngine {
     return this.customers.find((c) => c.uid === rt.occupantUid);
   }
 
-  private sendCustomerToRegister(c: CustomerEntity): void {
+  private isWestSinkBusy(sinkId: 'sink_west_1' | 'sink_west_2', excludeCustUid: number): boolean {
+    const st = STATIONS.find((s) => s.id === sinkId);
+    if (!st) return true;
+    for (const pl of this.players) {
+      if (!pl.active) continue;
+      if (pl.busyAction?.kind === 'washing' && pl.busyAction.targetId === sinkId) return true;
+      if (st.interactTiles.some((pt) => Math.hypot(pl.x - pt.x, pl.y - pt.y) < 0.72)) {
+        return true;
+      }
+    }
+    for (const other of this.customers) {
+      if (other.uid === excludeCustUid) continue;
+      if (other.selfCleanupSinkId === sinkId && other.state === 'self_washing') return true;
+      if (
+        other.selfCleanupSinkId === sinkId &&
+        other.state === 'self_to_sink' &&
+        st.interactTiles.some((pt) => Math.hypot(other.x - pt.x, other.y - pt.y) < 0.85)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * 食事（および食後カフェ）完了時の分岐：
+   * 地元住民かつ条件を満たせば西側洗い場→食器戸棚のセルフ片付けへ。それ以外は通常通り会計へ。
+   */
+  private finishCustomerMealOrStartSelfCleanup(c: CustomerEntity): void {
+    const remaining = SHIFT_DURATION_SECONDS - this.elapsedSec;
+    if (this.mode === 'shift' && this.phase === 'play' && c.isLocalResident && remaining > 12) {
+      const activeSelfCleaners = this.customers.filter(
+        (other) =>
+          other.state === 'self_to_sink' ||
+          other.state === 'self_washing' ||
+          other.state === 'self_to_cupboard'
+      ).length;
+
+      if (activeSelfCleaners < LOCAL_SELF_CLEANUP_MAX_CONCURRENT) {
+        const triggerChance = c.hadAnyDistraction
+          ? LOCAL_SELF_CLEANUP_BASE_CHANCE
+          : LOCAL_SELF_CLEANUP_HAPPY_CHANCE;
+        if (Math.random() < triggerChance && this.tryStartLocalSelfCleanup(c)) {
+          return;
+        }
+      }
+    }
+    this.sendCustomerToRegister(c, true);
+  }
+
+  private tryStartLocalSelfCleanup(c: CustomerEntity): boolean {
+    const reservedByOther = new Set(
+      this.customers
+        .filter((o) => o.uid !== c.uid && o.selfCleanupSinkId !== null)
+        .map((o) => o.selfCleanupSinkId!)
+    );
+
+    // Pick an unreserved west sink, preferring one not currently used by a player (NEVER east sink!)
+    const candidates = WEST_SINK_IDS.filter((sid) => !reservedByOther.has(sid));
+    if (candidates.length === 0) return false;
+    candidates.sort((a, b) => Number(this.isWestSinkBusy(a, c.uid)) - Number(this.isWestSinkBusy(b, c.uid)));
+
+    const chosenSinkId = candidates[0];
+    const sinkDef = STATIONS.find((s) => s.id === chosenSinkId);
+    if (!sinkDef) return false;
+
+    const sinkPath = findBestPathToAny(this.map.solid, c, sinkDef.interactTiles);
+    if (sinkPath.length === 0) return false;
+
+    // Clear ONLY this customer's own table cleanly (not dirty!) so the next guest can sit right away
     const tblRt = this.tables.find((t) => t.tableId === c.tableId);
-    if (tblRt) {
+    if (tblRt && tblRt.occupantUid === c.uid) {
       tblRt.occupantUid = null;
-      tblRt.dirty = true;
-      tblRt.dirtySince = this.elapsedSec;
+      tblRt.dirty = false;
+      tblRt.hasTeaCup = false;
       tblRt.hasServedMeal = false;
       tblRt.hasEventDish = false;
       tblRt.hasCafeCoffee = false;
       tblRt.hasCafeCake = false;
+      tblRt.hasCafePudding = false;
+      tblRt.cafePuddingRecipeId = undefined;
+      tblRt.servedMenuChoice = null;
+    }
+
+    c.state = 'self_to_sink';
+    c.carryKind = 'dirty_dishes';
+    c.selfCleanupSinkId = chosenSinkId;
+    c.selfCleanupWaitTimer = 0;
+    c.stateTimer = 0;
+    c.path = sinkPath;
+    c.bubbleText =
+      LOCAL_SELF_START_LINES[Math.floor(Math.random() * LOCAL_SELF_START_LINES.length)];
+    c.bubbleTimer = 3.2;
+    this.emitSound('trayPlace');
+    return true;
+  }
+
+  private completeSelfCleanupFailSafe(c: CustomerEntity): void {
+    c.carryKind = 'none';
+    c.selfCleanupSinkId = null;
+    c.selfCleanupWaitTimer = 0;
+    this.metrics.localSelfCleanupsCompleted++;
+    this.sendCustomerToRegister(c, false, 'ありがとね〜お会計いくよ♪');
+  }
+
+  private finishSelfCleanupAtCupboard(c: CustomerEntity): void {
+    c.carryKind = 'none';
+    c.selfCleanupSinkId = null;
+    c.selfCleanupWaitTimer = 0;
+    this.metrics.localSelfCleanupsCompleted++;
+    this.emitSound('orderPop');
+    this.spawnEffect(13.5, 9.5, '💛 セルフ片付けありがとう！', '#e07a5f');
+    this.emitToast('💛 地元のお客さんが食器を洗って返してくれたにゃ！ありがとうにゃ♪');
+    this.sendCustomerToRegister(c, false, 'ありがとうにゃ！お会計いくよ〜♪');
+  }
+
+  private sendCustomerToRegister(
+    c: CustomerEntity,
+    clearAndDirtyTable = true,
+    customBubble?: string
+  ): void {
+    if (clearAndDirtyTable) {
+      const tblRt = this.tables.find((t) => t.tableId === c.tableId);
+      if (tblRt && (tblRt.occupantUid === c.uid || tblRt.occupantUid === null)) {
+        tblRt.occupantUid = null;
+        tblRt.dirty = true;
+        tblRt.dirtySince = this.elapsedSec;
+        tblRt.hasServedMeal = false;
+        tblRt.hasEventDish = false;
+        tblRt.hasCafeCoffee = false;
+        tblRt.hasCafeCake = false;
+        tblRt.hasCafePudding = false;
+        tblRt.cafePuddingRecipeId = undefined;
+      }
     }
 
     const usedSlots = new Set(
@@ -3198,7 +3647,9 @@ export class GameEngine {
     c.registerQueueSlot = qSlot;
     const regPos = REGISTER_QUEUE_POSITIONS[qSlot];
     c.state = 'walking_to_register';
-    c.bubbleText = c.cafeBonusYen > 0 ? 'カフェまで大満足〜お会計♪' : 'おいしかった〜お会計♪';
+    c.bubbleText =
+      customBubble ??
+      (c.cafeBonusYen > 0 ? 'カフェまで大満足〜お会計♪' : 'おいしかった〜お会計♪');
     c.bubbleTimer = 2.4;
     c.path = findPath(this.map.solid, c, regPos);
   }
@@ -3277,23 +3728,32 @@ export class GameEngine {
       } else if (cust && cust.state === 'waiting_cafe' && cust.cafeOrder) {
         const ord = cust.cafeOrder;
         const canServe =
-          p.carry.kind === 'cafe_set' ||
+          (p.carry.kind === 'cafe_set' && (!ord.coffeeServed || (ord.needsCake && !ord.cakeServed))) ||
+          (p.carry.kind === 'cafe_pudding_set' &&
+            (!ord.coffeeServed || (ord.needsPudding && !ord.puddingServed))) ||
           (p.carry.kind === 'coffee' && !ord.coffeeServed) ||
-          (p.carry.kind === 'cake' && ord.needsCake && !ord.cakeServed);
+          (p.carry.kind === 'cake' && ord.needsCake && !ord.cakeServed) ||
+          (p.carry.kind === 'pudding' && Boolean(ord.needsPudding && !ord.puddingServed));
         if (canServe) {
-          actionText = `${tbl.badge} 食後カフェを届ける☕`;
-          shortIcon = '☕';
+          actionText = ord.needsPudding
+            ? `${tbl.badge} 手作りプリン＆カフェを届ける🍮`
+            : `${tbl.badge} 食後カフェを届ける☕`;
+          shortIcon = ord.needsPudding ? '🍮' : '☕';
           shortLabel = 'お届け';
           priority = 10;
         } else {
           actionText =
-            ord.needsCake && !ord.cakeServed && !ord.coffeeServed
-              ? `${tbl.badge} 食後カフェ待ち（☕＋🍰）`
-              : !ord.coffeeServed
-                ? `${tbl.badge} 食後コーヒー待ち☕`
-                : `${tbl.badge} 食後ケーキ待ち🍰`;
-          shortIcon = '☕';
-          shortLabel = 'カフェ';
+            ord.needsPudding && !ord.puddingServed && !ord.coffeeServed
+              ? `${tbl.badge} 食後カフェ待ち（☕＋🍮）`
+              : ord.needsPudding && !ord.puddingServed
+                ? `${tbl.badge} 手作りプリン待ち🍮`
+                : ord.needsCake && !ord.cakeServed && !ord.coffeeServed
+                  ? `${tbl.badge} 食後カフェ待ち（☕＋🍰）`
+                  : !ord.coffeeServed
+                    ? `${tbl.badge} 食後コーヒー待ち☕`
+                    : `${tbl.badge} 食後ケーキ待ち🍰`;
+          shortIcon = ord.needsPudding ? '🍮' : '☕';
+          shortLabel = ord.needsPudding ? 'プリン' : 'カフェ';
           priority = 3;
         }
       } else if (rt.dirty && rt.occupantUid === null) {
@@ -3358,17 +3818,33 @@ export class GameEngine {
       } else if (st.type === 'fridge') {
         if (st.fridgeKind === 'event_cake') {
           const ev = this.activeSeasonalEvent;
+          const stock = this.puddingStock;
           const hasEventOrder = this.customers.some(
             (c) => c.menuChoice === 'EVENT' && c.state === 'waiting_food'
           );
           const hasCakeOrder = this.customers.some(
             (c) => c.state === 'waiting_cafe' && c.cafeOrder?.needsCake && !c.cafeOrder.cakeServed
           );
+          const hasPuddingOrder = Boolean(
+            stock &&
+              this.customers.some(
+                (c) => c.state === 'waiting_cafe' && c.cafeOrder?.needsPudding && !c.cafeOrder.puddingServed
+              )
+          );
           if (p.carry.kind === 'empty') {
-            if (ev && hasEventOrder && hasCakeOrder) {
-              actionText = `${ev.icon}季節メニュー／🍰ケーキを取り出す`;
+            const needCount =
+              (ev && hasEventOrder ? 1 : 0) + (hasCakeOrder ? 1 : 0) + (hasPuddingOrder ? 1 : 0);
+            if (needCount >= 2 || (needCount === 0 && stock)) {
+              actionText = stock
+                ? '❄️ 冷蔵庫③（季節品／ケーキ／🍮プリン）'
+                : `${ev?.icon ?? '✨'}季節メニュー／🍰ケーキを取り出す`;
               shortIcon = '❄️';
               shortLabel = '選ぶ';
+              priority = needCount >= 2 ? 9 : 6;
+            } else if (stock && hasPuddingOrder) {
+              actionText = `🍮 ${stock.name}を取り出す`;
+              shortIcon = '🍮';
+              shortLabel = 'プリン';
               priority = 9;
             } else if (ev && (hasEventOrder || !hasCakeOrder)) {
               actionText = `${ev.icon} ${ev.shortName}を取り出す`;
@@ -3382,11 +3858,20 @@ export class GameEngine {
               priority = hasCakeOrder ? 9 : 6;
             }
           } else if (p.carry.kind === 'coffee') {
-            actionText = '🍰 ケーキも一緒に持つ（☕＋🍰セット）';
-            shortIcon = '🍰';
+            actionText =
+              stock && hasPuddingOrder && !hasCakeOrder
+                ? '🍮 プリンも一緒に持つ（☕＋🍮セット）'
+                : stock && hasPuddingOrder && hasCakeOrder
+                  ? '🍰／🍮 スイーツを選ぶ'
+                  : '🍰 ケーキも一緒に持つ（☕＋🍰セット）';
+            shortIcon = stock && hasPuddingOrder ? '🍮' : '🍰';
             shortLabel = 'セット';
-            priority = hasCakeOrder ? 9 : 6;
-          } else if (p.carry.kind === 'event_dish' || p.carry.kind === 'cake') {
+            priority = hasCakeOrder || hasPuddingOrder ? 9 : 6;
+          } else if (
+            p.carry.kind === 'event_dish' ||
+            p.carry.kind === 'cake' ||
+            p.carry.kind === 'pudding'
+          ) {
             actionText = '冷蔵庫へ戻す❄️';
             shortIcon = '❄️';
             shortLabel = '戻す';
@@ -3416,8 +3901,11 @@ export class GameEngine {
           );
           priority = needsCoffee ? 9 : 6;
           isHoldAction = true;
-        } else if (p.carry.kind === 'cake') {
-          actionText = 'コーヒーも淹れてセットにする☕🍰';
+        } else if (p.carry.kind === 'cake' || p.carry.kind === 'pudding') {
+          actionText =
+            p.carry.kind === 'pudding'
+              ? 'コーヒーも淹れてセットにする☕🍮'
+              : 'コーヒーも淹れてセットにする☕🍰';
           shortIcon = '☕';
           shortLabel = 'セット';
           priority = 9;
@@ -3861,7 +4349,12 @@ export class GameEngine {
     if (playSound) this.emitSound('footstep');
   }
 
-  private placeHangoutTeaOnTable(p: PlayerEntity, tableId: number, drinkKind: 'tea' | 'coffee' = 'tea'): void {
+  private placeHangoutTeaOnTable(
+    p: PlayerEntity,
+    tableId: number,
+    drinkKind: 'tea' | 'coffee' | 'pudding' = 'tea',
+    puddingMeta?: { recipeId: PuddingRecipeId; name: string }
+  ): void {
     const tbl = TABLES.find((t) => t.id === tableId);
     if (!tbl) return;
     const existingOnTable = this.hangoutTableTeas.filter((t) => t.tableId === tableId);
@@ -3888,18 +4381,53 @@ export class GameEngine {
       x: Number((cx + ox).toFixed(2)),
       y: Number((cz + oz).toFixed(2)),
       kind: drinkKind,
+      ...(puddingMeta
+        ? { puddingRecipeId: puddingMeta.recipeId, puddingName: puddingMeta.name }
+        : {}),
     });
 
     p.carry = { kind: 'empty' };
-    this.setPlayerSpeech(p, drinkKind === 'coffee' ? '淹れたてコーヒーどうぞ〜☕' : 'お茶どうぞ〜🍵', 2.4);
-    this.emitSound('teaPour');
+    this.setPlayerSpeech(
+      p,
+      drinkKind === 'pudding'
+        ? `手作りプリン置いたよ〜🍮`
+        : drinkKind === 'coffee'
+          ? '淹れたてコーヒーどうぞ〜☕'
+          : 'お茶どうぞ〜🍵',
+      2.4
+    );
+    this.emitSound(drinkKind === 'pudding' ? 'trayPlace' : 'teaPour');
     this.emitSound('get');
     this.spawnEffect(
       cx + ox,
       cz + oz - 0.3,
-      drinkKind === 'coffee' ? '☕ いい香り〜' : '🍵 ほっかほか〜',
-      drinkKind === 'coffee' ? '#7a4b25' : '#4d8a55'
+      drinkKind === 'pudding'
+        ? `🍮 ${puddingMeta?.name ?? '手作りプリン'}`
+        : drinkKind === 'coffee'
+          ? '☕ いい香り〜'
+          : '🍵 ほっかほか〜',
+      drinkKind === 'pudding' ? '#c97b28' : drinkKind === 'coffee' ? '#7a4b25' : '#4d8a55'
     );
+  }
+
+  private eatHangoutPudding(
+    p: PlayerEntity,
+    recipeId: PuddingRecipeId,
+    tablePropId?: number
+  ): void {
+    const def = getPuddingRecipeById(recipeId);
+    if (tablePropId !== undefined) {
+      const idx = this.hangoutTableTeas.findIndex((t) => t.id === tablePropId);
+      if (idx >= 0) this.hangoutTableTeas.splice(idx, 1);
+    } else if (p.carry.kind === 'pudding') {
+      p.carry = { kind: 'empty' };
+    }
+    this.setPlayerSpeech(p, def.hangoutEatBubble, 3.2);
+    this.chef.bubbleText = def.hangoutChefBubble;
+    this.chef.bubbleTimer = 4.2;
+    this.emitSound('get');
+    this.emitSound('emotePurr');
+    this.spawnEffect(p.x + 0.5, p.y - 0.35, `🍮 ${def.shortName}♪`, '#d9822b');
   }
 
   private advanceMikanPeel(p: PlayerEntity): void {
@@ -3968,6 +4496,31 @@ export class GameEngine {
           target: { kind: 'self' },
         };
       }
+      if (p.carry.kind === 'pudding') {
+        return {
+          label: p.carry.name,
+          actionText: `🍮 ${p.carry.name}を食べる`,
+          shortIcon: '🍮',
+          shortLabel: '食べる',
+          x: p.x + 0.5,
+          y: p.y - 0.3,
+          target: { kind: 'self' },
+        };
+      }
+      const tablePudding = this.hangoutTableTeas.find(
+        (t) => t.tableId === p.seated!.tableId && t.kind === 'pudding'
+      );
+      if (tablePudding) {
+        return {
+          label: tablePudding.puddingName ?? '手作りプリン',
+          actionText: `🍮 ${tablePudding.puddingName ?? '手作りプリン'}を食べる`,
+          shortIcon: '🍮',
+          shortLabel: '食べる',
+          x: p.x + 0.5,
+          y: p.y - 0.3,
+          target: { kind: 'table', tableId: p.seated.tableId },
+        };
+      }
       const tableDrink = this.hangoutTableTeas.find((t) => t.tableId === p.seated!.tableId);
       if (tableDrink) {
         const isCoffee = tableDrink.kind === 'coffee';
@@ -4013,11 +4566,67 @@ export class GameEngine {
       });
     }
 
-    // 2b. Tea Bookshelves & Coffee Station
+    // 2b. Tea Bookshelves, Coffee Station, Stove/Oven (Pudding!), and Fridge ③ (Pudding Stock!)
     for (const st of STATIONS) {
-      if (st.type !== 'tea_station' && st.type !== 'coffee_station') continue;
+      if (
+        st.type !== 'tea_station' &&
+        st.type !== 'coffee_station' &&
+        st.type !== 'stove' &&
+        st.type !== 'oven' &&
+        !(st.type === 'fridge' && st.fridgeKind === 'event_cake')
+      ) {
+        continue;
+      }
       const d = Math.min(...st.interactTiles.map((pt) => Math.hypot(p.x - pt.x, p.y - pt.y)));
-      if (d > 1.45) continue;
+      if (d > 1.55) continue;
+      if (st.type === 'stove' || st.type === 'oven') {
+        candidates.push({
+          dist: d,
+          priority: 10,
+          hint: {
+            label: st.label,
+            actionText: '🍮 プリンを作る（図鑑を見る）',
+            shortIcon: '🍮',
+            shortLabel: 'プリン',
+            x: st.x + st.w / 2,
+            y: st.y + st.h / 2,
+            target: { kind: 'station', stationId: st.id },
+          },
+        });
+        continue;
+      }
+      if (st.type === 'fridge' && st.fridgeKind === 'event_cake') {
+        if (p.carry.kind === 'empty' && this.puddingStock) {
+          candidates.push({
+            dist: d,
+            priority: 10,
+            hint: {
+              label: '業務用冷蔵庫③',
+              actionText: `🍮 自家製プリンを取り出す（${this.puddingStock.name}）`,
+              shortIcon: '🍮',
+              shortLabel: 'プリン',
+              x: st.x + st.w / 2,
+              y: st.y + 0.5,
+              target: { kind: 'station', stationId: st.id },
+            },
+          });
+        } else if (p.carry.kind === 'pudding') {
+          candidates.push({
+            dist: d,
+            priority: 6,
+            hint: {
+              label: '業務用冷蔵庫③',
+              actionText: '❄️ プリンを冷蔵庫に戻す',
+              shortIcon: '❄️',
+              shortLabel: '戻す',
+              x: st.x + st.w / 2,
+              y: st.y + 0.5,
+              target: { kind: 'station', stationId: st.id },
+            },
+          });
+        }
+        continue;
+      }
       if (st.type === 'coffee_station') {
         if (p.carry.kind === 'empty') {
           candidates.push({
@@ -4108,15 +4717,20 @@ export class GameEngine {
     for (const tbl of TABLES) {
       const d = Math.min(...tbl.interactTiles.map((pt) => Math.hypot(p.x - pt.x, p.y - pt.y)));
       if (d > 1.35) continue;
-      if (p.carry.kind === 'tea' || p.carry.kind === 'coffee') {
+      if (p.carry.kind === 'tea' || p.carry.kind === 'coffee' || p.carry.kind === 'pudding') {
+        const isPudding = p.carry.kind === 'pudding';
         const isCoffee = p.carry.kind === 'coffee';
         candidates.push({
           dist: d,
           priority: 10,
           hint: {
             label: tbl.label,
-            actionText: isCoffee ? `${tbl.badge} テーブルにコーヒーを置く☕` : `${tbl.badge} テーブルにお茶を置く🍵`,
-            shortIcon: isCoffee ? '☕' : '🍵',
+            actionText: isPudding
+              ? `${tbl.badge} テーブルにプリンを置く🍮`
+              : isCoffee
+                ? `${tbl.badge} テーブルにコーヒーを置く☕`
+                : `${tbl.badge} テーブルにお茶を置く🍵`,
+            shortIcon: isPudding ? '🍮' : isCoffee ? '☕' : '🍵',
             shortLabel: '置く',
             x: tbl.x + tbl.w / 2,
             y: tbl.y - 0.3,
@@ -4167,6 +4781,20 @@ export class GameEngine {
           target: { kind: 'self' },
         },
       });
+    } else if (p.carry.kind === 'pudding') {
+      candidates.push({
+        dist: 1.8,
+        priority: 5,
+        hint: {
+          label: p.carry.name,
+          actionText: `🍮 ${p.carry.name}を食べる`,
+          shortIcon: '🍮',
+          shortLabel: '食べる',
+          x: p.x + 0.5,
+          y: p.y - 0.3,
+          target: { kind: 'self' },
+        },
+      });
     } else if (p.carry.kind === 'tea' || p.carry.kind === 'coffee') {
       const isCoffee = p.carry.kind === 'coffee';
       candidates.push({
@@ -4196,6 +4824,8 @@ export class GameEngine {
     if (target.kind === 'self') {
       if (p.carry.kind === 'mikan') {
         this.advanceMikanPeel(p);
+      } else if (p.carry.kind === 'pudding') {
+        this.eatHangoutPudding(p, p.carry.recipeId);
       } else if (p.carry.kind === 'tea' || p.carry.kind === 'coffee') {
         const isCoffee = p.carry.kind === 'coffee';
         this.setPlayerSpeech(p, isCoffee ? 'ほろ苦くておいしい〜☕' : 'あたたかい〜💛', 2.4);
@@ -4253,12 +4883,33 @@ export class GameEngine {
           p.carry = { kind: 'empty' };
           this.emitSound('orderPop');
         }
+      } else if (st?.type === 'fridge' && st.fridgeKind === 'event_cake') {
+        if (p.carry.kind === 'empty' && this.puddingStock) {
+          p.carry = {
+            kind: 'pudding',
+            recipeId: this.puddingStock.recipeId,
+            name: this.puddingStock.name,
+          };
+          this.setPlayerSpeech(p, '手作りプリン取り出したよ🍮', 2.4);
+          this.emitSound('fridgeOpen');
+          this.emitSound('get');
+        } else if (p.carry.kind === 'pudding') {
+          p.carry = { kind: 'empty' };
+          this.emitSound('fridgeOpen');
+        }
       }
       return;
     }
 
     if (target.kind === 'table') {
       if (p.seated && p.seated.tableId === target.tableId) {
+        const tablePudding = this.hangoutTableTeas.find(
+          (t) => t.tableId === target.tableId && t.kind === 'pudding'
+        );
+        if (tablePudding && tablePudding.puddingRecipeId) {
+          this.eatHangoutPudding(p, tablePudding.puddingRecipeId, tablePudding.id);
+          return;
+        }
         const tableDrink = this.hangoutTableTeas.find((t) => t.tableId === target.tableId);
         const isCoffee = tableDrink?.kind === 'coffee';
         this.setPlayerSpeech(p, isCoffee ? 'ほろ苦くておいしい〜☕' : 'ほっと一息〜💛', 2.6);
@@ -4272,6 +4923,11 @@ export class GameEngine {
         this.placeHangoutTeaOnTable(p, target.tableId, 'tea');
       } else if (p.carry.kind === 'coffee') {
         this.placeHangoutTeaOnTable(p, target.tableId, 'coffee');
+      } else if (p.carry.kind === 'pudding') {
+        this.placeHangoutTeaOnTable(p, target.tableId, 'pudding', {
+          recipeId: p.carry.recipeId,
+          name: p.carry.name,
+        });
       } else {
         this.sitPlayerAtTable(p, target.tableId);
       }
@@ -4319,10 +4975,18 @@ export class GameEngine {
       }
     }
 
-    // 3. Clicking Tea Bookshelf or Coffee Station
+    // 3. Clicking Tea Bookshelf, Coffee Station, Stove/Oven (Pudding), or Fridge ③ (Pudding Stock)
     for (const st of STATIONS) {
+      const clickableInHangout =
+        st.type === 'tea_station' ||
+        st.type === 'coffee_station' ||
+        st.type === 'stove' ||
+        st.type === 'oven' ||
+        (st.type === 'fridge' &&
+          st.fridgeKind === 'event_cake' &&
+          (Boolean(this.puddingStock) || p.carry.kind === 'pudding'));
       if (
-        (st.type === 'tea_station' || st.type === 'coffee_station') &&
+        clickableInHangout &&
         worldX >= st.x - 0.2 &&
         worldX <= st.x + st.w + 0.2 &&
         worldY >= st.y - 0.2 &&
